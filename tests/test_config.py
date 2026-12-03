@@ -15,6 +15,7 @@ def _write_config(tmp_path, **overrides):
         "folders": {"measurement": "meas", "dark": "dark", "empty": "empty", "packed": "packed"},
         "first_valid_frame": 1,
         "block_size": 100,
+        "acquisition": {"vroi": {"start_line": 360, "stop_line": 1150}, "framerate_hz": 45},
         "frames": {"start": 1, "stop": None},
         "reference_frames": {"start": 20, "stop": 120},
     }
@@ -53,3 +54,8 @@ def test_missing_parameter_is_an_error(tmp_path):
     path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     with pytest.raises(KeyError):
         load_config(path)
+
+
+def test_acquisition_section_is_read(tmp_path):
+    acq = load_config(_write_config(tmp_path)).acquisition
+    assert (acq.start_line, acq.stop_line, acq.framerate_hz) == (360, 1150, 45.0)

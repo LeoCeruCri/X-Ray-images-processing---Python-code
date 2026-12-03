@@ -17,6 +17,13 @@ folders:
   empty: 'small_bed/Empty'
   packed: 'small_bed/Packed'
 
+# Detector settings that the measurement and its dark, empty and packed
+# references must all have; checked against each "settings  data.txt".
+# StopLine1 is exclusive: images have stop_line - start_line rows.
+acquisition:
+  vroi: {start_line: 360, stop_line: 1150}
+  framerate_hz: 45
+
 # img_0 holds what the detector captured during the previous acquisition, so it
 # is never read. Valid frames of a full small-bed run: 1-8100.
 first_valid_frame: 1
@@ -27,7 +34,9 @@ first_valid_frame: 1
 block_size: 100
 
 # Frames of the measurement to process (stop is exclusive; stop: null = up to the
-# last frame on disk). start must not be below first_valid_frame.
+# last frame on disk). start must not be below first_valid_frame. In runs with
+# acquisition failures set stop explicitly to the end of the valid part (from
+# scripts/artifact_indicators.py); the scripts refuse stop: null there.
 frames: {start: 1, stop: 201, step: 1}
 # Frames averaged for the dark, empty and packed references.
 reference_frames: {start: 20, stop: 120, step: 1}
