@@ -7,13 +7,14 @@ before it.
 """
 
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
 import tifffile
 import yaml
 
-from xrayfb import artifacts
+from xrayfb import artifacts, settings
 from xrayfb.io import FrameBlock
 
 SHAPE = (40, 60)
@@ -192,6 +193,19 @@ def test_csv_is_refused_inside_raw_root(tmp_path):
     assert out.read_text(encoding="utf-8").splitlines()[:2] == ["frame,f", "0,1"]
 
 
+# Settings sample adapted to the synthetic images: SHAPE[0] rows, N_FRAMES frames.
+SETTINGS_TEXT = (
+    (Path(__file__).parent / "fixtures" / "settings_run_8100.txt")
+    .read_bytes()
+    .decode("utf-8")
+    .replace("StopLine1:\t1150", f"StopLine1:\t{360 + SHAPE[0]}")
+)
+
+
+def _settings_text(n_frames):
+    return SETTINGS_TEXT.replace("Frames:    \t8100", f"Frames:    \t{n_frames}")
+
+
 def test_script_end_to_end(tmp_path, monkeypatch, capsys):
     """Three cameras on disk; camera 2 freezes at FAILURE_FRAME."""
     sys.path.insert(0, "scripts")
@@ -207,8 +221,14 @@ def test_script_end_to_end(tmp_path, monkeypatch, capsys):
         (folder / "img_0.tif").write_bytes(b"leftover")  # must never be read
         for i, img in enumerate(stack):
             tifffile.imwrite(folder / f"img_{FIRST_FRAME + i}.tif", img.astype(np.uint16))
+    (raw / "meas" / settings.SETTINGS_FILENAME).write_bytes(_settings_text(N_FRAMES).encode())
     for name in ("dark", "empty", "packed"):
-        (raw / name).mkdir()
+        for cam in (1, 2, 3):
+            folder = raw / name / f"camera {cam}"
+            folder.mkdir(parents=True)
+            for n in range(FIRST_FRAME, FIRST_FRAME + 3):
+                tifffile.imwrite(folder / f"img_{n}.tif", np.ones(SHAPE, np.uint16))
+        (raw / name / settings.SETTINGS_FILENAME).write_bytes(_settings_text(3).encode())
     cfg = {
         "raw_root": str(raw),
         "output_root": str(tmp_path / "processed"),
@@ -216,6 +236,10 @@ def test_script_end_to_end(tmp_path, monkeypatch, capsys):
         "folders": {"measurement": "meas", "dark": "dark", "empty": "empty", "packed": "packed"},
         "first_valid_frame": FIRST_FRAME,
         "block_size": 64,
+        "acquisition": {
+            "vroi": {"start_line": 360, "stop_line": 360 + SHAPE[0]},
+            "framerate_hz": 45,
+        },
         "frames": {"start": FIRST_FRAME, "stop": None},
         "reference_frames": {"start": FIRST_FRAME, "stop": 10},
         "artifacts": {
@@ -234,6 +258,7 @@ def test_script_end_to_end(tmp_path, monkeypatch, capsys):
     artifact_indicators.main()
 
     out = capsys.readouterr().out
+    assert out.startswith("Folder")  # run checks printed first
     assert f"Valid in every camera: frames < {FAILURE_FRAME - THRESHOLDS.margin_frames}" in out
     csv_path = tmp_path / "processed" / "meas" / "camera 2" / "frame_indicators.csv"
     assert len(csv_path.read_text(encoding="utf-8").splitlines()) == N_FRAMES + 1

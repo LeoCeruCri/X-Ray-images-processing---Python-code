@@ -11,6 +11,10 @@ part of the run valid in every camera and a cross-camera lag check of the
 mean-intensity series (lag 0 in every window is expected while all cameras
 are complete).
 
+The run is first checked as in quick_holdup.py (settings files, VROI, fps,
+tubes, image height); frames.stop: null is allowed here, since this script is
+what finds the end of the valid part.
+
 The thresholds in the YAML ``artifacts`` section are provisional: run this on
 complete runs first and use the largest |z| and excess printed there to set them.
 """
@@ -25,6 +29,7 @@ import numpy as np
 
 from xrayfb import artifacts, io
 from xrayfb.config import load_config
+from xrayfb.run_checks import format_report, verify_run
 
 
 def thresholds_from_config(art) -> artifacts.ArtifactThresholds:
@@ -99,6 +104,9 @@ def main() -> None:
     if cfg.artifacts is None:
         raise SystemExit("The YAML has no 'artifacts' section")
     thresholds = thresholds_from_config(cfg.artifacts)
+    # Same checks as before any processing; an incomplete measurement is
+    # expected here (this script finds where its valid part ends).
+    print(format_report(verify_run(cfg)))
 
     out_dir = cfg.output_root / cfg.measurement.relative_to(cfg.raw_root)
 
