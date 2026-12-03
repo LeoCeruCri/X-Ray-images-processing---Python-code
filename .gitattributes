@@ -1,0 +1,2 @@
+# Keep the original CRLF line endings of the acquisition settings samples.
+tests/fixtures/settings_*.txt -text

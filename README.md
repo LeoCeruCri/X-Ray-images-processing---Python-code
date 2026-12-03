@@ -11,6 +11,7 @@ comes in phase 2.
 
 | Step | Module | Status |
 |---|---|---|
+| Read `settings  data.txt`; check VROI, fps, tubes, image height, completeness | `xrayfb.settings`, `xrayfb.run_checks` | done |
 | Read TIFF frames (read-only) | `xrayfb.io` | done |
 | Block reading in float32, `img_0` skipped | `xrayfb.io` | done |
 | Dark subtraction | `xrayfb.corrections` | done |
@@ -56,7 +57,10 @@ VS Code picks up `.venv` and the tests automatically (`.vscode/settings.json`).
 ## Third-party code
 
 - [RikVolger/3ct-tools](https://github.com/RikVolger/3ct-tools) (MIT): reference
-  for the preprocessing steps; adapted code is credited where it is used.
+  for the preprocessing steps; adapted code is credited where it is used
+  (so far: the settings-file name and layout in `xrayfb.settings`). Do not run
+  its readers on raw data: `singlecam_mean` writes `average.tif` into the camera
+  folder by default.
 - [RikVolger/fluidized-bed-ct](https://github.com/RikVolger/fluidized-bed-ct) and
   [CaTE](https://github.com/RikVolger/CaTE) (GPL-3.0): planned as external
   dependencies for phase 2; their code is not copied into this repository.

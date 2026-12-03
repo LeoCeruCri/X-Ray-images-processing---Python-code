@@ -1,0 +1,31 @@
+Date/time:	20260727_162349_0
+Tube 1 kV:	120.00
+Tube 1 mA:	1.55
+Tube 1 focus:	1.00
+Tube 2 kV:	120.00
+Tube 2 mA:	1.55
+Tube 2 focus:	1.00
+Tube 3 kV:	120.00
+Tube 3 mA:	1.75
+Tube 3 focus:	1.00
+Tube 1:  	On
+Tube 2:  	On
+Tube 3:  	On
+
+Cam Mode: 	VROI
+Ext Exp:	100
+StartLine1:	360
+StopLine1:	1150
+StartLine2:	400
+StopLine2:	600
+Full Well:	HighFullWell
+Frames:    	8100
+Framerate:	45
+TriggerDelay	4
+Cam 1:  	On
+Cam 2:  	On
+Cam 3:  	On
+Mfc 1:  	1.00 l/min
+Mfc 2:  	0.00 l/min
+Mfc 3:  	0.00 l/min
+Pressure:	0.00 Bar(g)
