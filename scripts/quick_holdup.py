@@ -21,6 +21,7 @@ from xrayfb import io
 from xrayfb.config import load_config
 from xrayfb.corrections import subtract_dark
 from xrayfb.holdup import two_point_holdup
+from xrayfb.run_checks import format_report, require_explicit_stop_if_incomplete, verify_run
 
 # Display range of the overview figure (holdup is dimensionless).
 PLOT_VMIN, PLOT_VMAX = -0.1, 1.1
@@ -53,6 +54,9 @@ def main() -> None:
     parser.add_argument("config", type=Path)
     args = parser.parse_args()
     cfg = load_config(args.config)
+    reports = verify_run(cfg)
+    print(format_report(reports))
+    require_explicit_stop_if_incomplete(cfg, reports)
 
     out_dir = cfg.output_root / cfg.measurement.relative_to(cfg.raw_root)
     for camera in cfg.cameras:

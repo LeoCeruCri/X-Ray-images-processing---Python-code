@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from xrayfb.settings import ExpectedAcquisition
+
 
 @dataclass(frozen=True)
 class FrameRange:
@@ -50,6 +52,7 @@ class RunConfig:
     reference_frames: FrameRange
     first_valid_frame: int
     block_size: int
+    acquisition: ExpectedAcquisition
 
 
 def load_config(path: Path) -> RunConfig:
@@ -68,6 +71,13 @@ def load_config(path: Path) -> RunConfig:
         raise ValueError(f"first_valid_frame must be >= 0, got {first_valid_frame}")
     if block_size < 1:
         raise ValueError(f"block_size must be >= 1, got {block_size}")
+
+    acq = cfg["acquisition"]
+    acquisition = ExpectedAcquisition(
+        start_line=int(acq["vroi"]["start_line"]),
+        stop_line=int(acq["vroi"]["stop_line"]),
+        framerate_hz=float(acq["framerate_hz"]),
+    )
 
     frames = FrameRange(**cfg["frames"])
     reference_frames = FrameRange(**cfg["reference_frames"])
@@ -95,4 +105,5 @@ def load_config(path: Path) -> RunConfig:
         reference_frames=reference_frames,
         first_valid_frame=first_valid_frame,
         block_size=block_size,
+        acquisition=acquisition,
     )
