@@ -17,7 +17,17 @@ folders:
   empty: 'small_bed/Empty'
   packed: 'small_bed/Packed'
 
-# Frames of the measurement to process (stop is exclusive).
-frames: {start: 0, stop: 200, step: 1}
+# img_0 holds what the detector captured during the previous acquisition, so it
+# is never read. Valid frames of a full small-bed run: 1-8100.
+first_valid_frame: 1
+
+# Frames read and processed together, as float32. One small-bed frame
+# (790 x 1548 px) takes 4.9 MB, so 100 frames take ~0.5 GB: suitable for the
+# 8 GB laptop. Use a larger value on the group server.
+block_size: 100
+
+# Frames of the measurement to process (stop is exclusive; stop: null = up to the
+# last frame on disk). start must not be below first_valid_frame.
+frames: {start: 1, stop: 201, step: 1}
 # Frames averaged for the dark, empty and packed references.
 reference_frames: {start: 20, stop: 120, step: 1}

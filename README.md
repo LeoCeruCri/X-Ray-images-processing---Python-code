@@ -12,6 +12,7 @@ comes in phase 2.
 | Step | Module | Status |
 |---|---|---|
 | Read TIFF frames (read-only) | `xrayfb.io` | done |
+| Block reading in float32, `img_0` skipped | `xrayfb.io` | done |
 | Dark subtraction | `xrayfb.corrections` | done |
 | Dead-pixel interpolation | `xrayfb.corrections` | generic mask version; detector line map pending |
 | Cross-scatter correction | – | pending |
@@ -47,6 +48,10 @@ VS Code picks up `.venv` and the tests automatically (`.vscode/settings.json`).
   refuses to write inside `raw_root`.
 - No experimental data in git (`*.tif` is ignored).
 - Every parameter goes in a YAML file under `configs/`, none in the code.
+- `img_0` (leftover of the previous acquisition) is never read: every frame
+  selection starts at `first_valid_frame`.
+- Runs are read in blocks of `block_size` frames (float32); time averages are
+  accumulated in float64.
 
 ## Third-party code
 
