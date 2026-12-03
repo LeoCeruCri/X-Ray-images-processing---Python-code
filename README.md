@@ -14,6 +14,7 @@ comes in phase 2.
 | Read TIFF frames (read-only) | `xrayfb.io` | done |
 | Block reading in float32, `img_0` skipped | `xrayfb.io` | done |
 | Dark subtraction | `xrayfb.corrections` | done |
+| Per-frame artefact indicators; valid part of runs with failures | `xrayfb.artifacts`, `scripts/artifact_indicators.py` | provisional thresholds, to calibrate on real runs |
 | Dead-pixel interpolation | `xrayfb.corrections` | generic mask version; detector line map pending |
 | Cross-scatter correction | – | pending |
 | Two-point holdup (empty / packed bed) | `xrayfb.holdup` | done (uncorrected) |

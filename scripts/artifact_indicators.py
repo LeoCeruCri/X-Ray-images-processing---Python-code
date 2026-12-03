@@ -1,0 +1,124 @@
+"""Per-frame artefact indicators of one run and the frame where the valid part ends.
+
+Usage (from the repository root):
+
+    .venv\\Scripts\\python.exe scripts\\artifact_indicators.py configs\\local\\<run>.yaml
+
+For each camera it writes ``<output_root>/<measurement>/camera N/frame_indicators.csv``
+(one row per frame: indicators, robust z-scores and flags; ~1 MB for 8100
+frames) and prints a summary. It then prints the exclusive stop frame of the
+part of the run valid in every camera and a cross-camera lag check of the
+mean-intensity series (lag 0 in every window is expected while all cameras
+are complete).
+
+The thresholds in the YAML ``artifacts`` section are provisional: run this on
+complete runs first and use the largest |z| and excess printed there to set them.
+"""
+
+from __future__ import annotations
+
+import argparse
+from itertools import combinations
+from pathlib import Path
+
+import numpy as np
+
+from xrayfb import artifacts, io
+from xrayfb.config import load_config
+
+
+def thresholds_from_config(art) -> artifacts.ArtifactThresholds:
+    return artifacts.ArtifactThresholds(
+        saturation_level=art.saturation_level,
+        baseline_frames=range(
+            art.baseline_frames.start, art.baseline_frames.stop, art.baseline_frames.step
+        ),
+        max_abs_robust_z=art.max_abs_robust_z,
+        max_excess_fraction=art.max_excess_fraction,
+        margin_frames=art.margin_frames,
+    )
+
+
+def analyse_camera(cfg, camera: int, thresholds) -> tuple[dict, dict]:
+    folder = io.camera_folder(cfg.measurement, camera)
+    if cfg.frames.step != 1:
+        raise ValueError("Artefact indicators need frames.step = 1")
+    frames = cfg.frames.resolve(max(io.list_frames(folder)))
+    blocks = io.iter_blocks(folder, frames, cfg.block_size, cfg.first_valid_frame)
+    indicators = artifacts.run_indicators(blocks, thresholds.saturation_level)
+    flags = artifacts.flag_frames(indicators, thresholds)
+    return indicators, flags
+
+
+def print_camera_summary(camera: int, indicators: dict, flags: dict, thresholds) -> int | None:
+    frames = indicators["frame"]
+    print(f"\nCamera {camera}: frames {frames[0]}-{frames[-1]} ({frames.size} read)")
+    in_base = np.isin(frames, np.asarray(thresholds.baseline_frames))
+    for name in artifacts.CONTINUOUS_INDICATORS:
+        z = np.abs(flags[f"{name}_z"])
+        print(
+            f"  {name:<18} max|z| baseline {np.nanmax(z[in_base]):8.2f}"
+            f"   whole run {np.nanmax(z):8.2f}   flagged frames {int(flags[name].sum())}"
+        )
+    for name in artifacts.FRACTION_INDICATORS:
+        excess = indicators[name] - np.median(indicators[name][in_base])
+        print(
+            f"  {name:<18} max excess {np.max(excess):.2e}"
+            f"   flagged frames {int(flags[name].sum())}"
+        )
+    first = artifacts.first_flagged_frame(frames, flags["any"])
+    if first is None:
+        print("  no frame flagged")
+    else:
+        idx = int(np.flatnonzero(frames == first)[0])
+        which = [n for n in artifacts.INDICATORS if flags[n][idx]]
+        print(f"  first flagged frame {first} ({', '.join(which)})")
+    return first
+
+
+def print_lag_check(
+    means: dict[int, np.ndarray], first_frame: int, window: int, max_lag: int
+) -> None:
+    print(f"\nCross-camera lag of the mean intensity (windows of {window} frames):")
+    print("  first frame of window:lag (correlation)")
+    for cam_a, cam_b in combinations(sorted(means), 2):
+        n = min(means[cam_a].size, means[cam_b].size)
+        rows = artifacts.windowed_lag(means[cam_a][:n], means[cam_b][:n], window, max_lag)
+        text = "  ".join(
+            f"{first_frame + start}:{'const' if lag is None else f'{lag:+d}'}({r:.2f})"
+            for start, lag, r in rows
+        )
+        print(f"  cameras {cam_a}-{cam_b}  {text}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("config", type=Path)
+    args = parser.parse_args()
+    cfg = load_config(args.config)
+    if cfg.artifacts is None:
+        raise SystemExit("The YAML has no 'artifacts' section")
+    thresholds = thresholds_from_config(cfg.artifacts)
+
+    out_dir = cfg.output_root / cfg.measurement.relative_to(cfg.raw_root)
+
+    first_flagged, means = [], {}
+    for camera in cfg.cameras:
+        indicators, flags = analyse_camera(cfg, camera, thresholds)
+        artifacts.write_indicators_csv(
+            out_dir / f"camera {camera}" / "frame_indicators.csv",
+            {**indicators, **flags},
+            raw_root=cfg.raw_root,
+        )
+        first_flagged.append(print_camera_summary(camera, indicators, flags, thresholds))
+        means[camera] = indicators["mean"]
+
+    stop = artifacts.valid_stop(first_flagged, thresholds.margin_frames)
+    print("\nValid in every camera:", "whole run" if stop is None else f"frames < {stop}")
+    print_lag_check(
+        means, cfg.frames.start, cfg.artifacts.lag_window_frames, cfg.artifacts.max_lag_frames
+    )
+
+
+if __name__ == "__main__":
+    main()

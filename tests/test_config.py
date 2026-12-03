@@ -53,3 +53,35 @@ def test_missing_parameter_is_an_error(tmp_path):
     path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     with pytest.raises(KeyError):
         load_config(path)
+
+
+ARTIFACTS = {
+    "saturation_level": 16383,
+    "baseline_frames": {"start": 1, "stop": 1351},
+    "max_abs_robust_z": 10.0,
+    "max_excess_fraction": 0.001,
+    "margin_frames": 45,
+    "lag_window_frames": 1350,
+    "max_lag_frames": 45,
+}
+
+
+def test_artifacts_section_is_optional_and_read(tmp_path):
+    assert load_config(_write_config(tmp_path)).artifacts is None
+    art = load_config(_write_config(tmp_path, artifacts=ARTIFACTS)).artifacts
+    assert art.margin_frames == 45
+    assert art.baseline_frames.stop == 1351
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"baseline_frames": {"start": 0, "stop": 100}},  # includes img_0
+        {"baseline_frames": {"start": 1, "stop": None}},  # open baseline
+        {"margin_frames": -1},
+        {"lag_window_frames": 90},  # not above 2 * max_lag_frames
+    ],
+)
+def test_invalid_artifacts_section_is_refused(tmp_path, change):
+    with pytest.raises(ValueError):
+        load_config(_write_config(tmp_path, artifacts={**ARTIFACTS, **change}))

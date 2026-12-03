@@ -38,6 +38,19 @@ class FrameRange:
 
 
 @dataclass(frozen=True)
+class ArtifactConfig:
+    """Parameters of the artefact detection (``artifacts`` section of the YAML)."""
+
+    saturation_level: float
+    baseline_frames: FrameRange
+    max_abs_robust_z: float
+    max_excess_fraction: float
+    margin_frames: int
+    lag_window_frames: int
+    max_lag_frames: int
+
+
+@dataclass(frozen=True)
 class RunConfig:
     raw_root: Path
     output_root: Path
@@ -50,6 +63,32 @@ class RunConfig:
     reference_frames: FrameRange
     first_valid_frame: int
     block_size: int
+    # None when the YAML has no ``artifacts`` section (only the artefact
+    # script needs it).
+    artifacts: ArtifactConfig | None = None
+
+
+def _load_artifacts(section: dict | None, first_valid_frame: int) -> ArtifactConfig | None:
+    if section is None:
+        return None
+    art = ArtifactConfig(
+        saturation_level=float(section["saturation_level"]),
+        baseline_frames=FrameRange(**section["baseline_frames"]),
+        max_abs_robust_z=float(section["max_abs_robust_z"]),
+        max_excess_fraction=float(section["max_excess_fraction"]),
+        margin_frames=int(section["margin_frames"]),
+        lag_window_frames=int(section["lag_window_frames"]),
+        max_lag_frames=int(section["max_lag_frames"]),
+    )
+    if art.baseline_frames.stop is None:
+        raise ValueError("artifacts.baseline_frames needs an explicit stop")
+    if art.baseline_frames.start < first_valid_frame:
+        raise ValueError("artifacts.baseline_frames.start is below first_valid_frame")
+    if art.margin_frames < 0 or art.max_lag_frames < 0:
+        raise ValueError("artifacts.margin_frames and max_lag_frames must be >= 0")
+    if art.lag_window_frames <= 2 * art.max_lag_frames:
+        raise ValueError("artifacts.lag_window_frames must exceed 2 * max_lag_frames")
+    return art
 
 
 def load_config(path: Path) -> RunConfig:
@@ -95,4 +134,5 @@ def load_config(path: Path) -> RunConfig:
         reference_frames=reference_frames,
         first_valid_frame=first_valid_frame,
         block_size=block_size,
+        artifacts=_load_artifacts(cfg.get("artifacts"), first_valid_frame),
     )
