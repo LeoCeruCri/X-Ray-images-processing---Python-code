@@ -1,7 +1,7 @@
 """Acquisition settings written by the TU Delft software (``settings  data.txt``).
 
 Each measurement folder holds one settings file next to its ``camera N``
-folders; its name always has two spaces, with "settings" or "Settings". Every line is ``<key>[:]<spaces>\\t<value>``; most keys end with a
+folders; its name is always ``settings  data.txt`` (lower case, two spaces). Every line is ``<key>[:]<spaces>\\t<value>``; most keys end with a
 colon, ``TriggerDelay`` does not. Only the fields this project relies on are
 interpreted: date/time, tube kV and mA, VROI (StartLine1/StopLine1), Frames
 and Framerate. ``Cam Mode`` is read only to check that the VROI lines apply.
@@ -105,25 +105,13 @@ def parse_settings(text: str) -> AcquisitionSettings:
 def find_settings_file(measurement: Path) -> Path:
     """Path of the settings file in a measurement folder.
 
-    The name always has two spaces; the case is not fixed ("settings" or
-    "Settings"), so it is matched case-insensitively. This gives the same
-    result on Windows (case-insensitive) and on a Linux server.
-
-    Raises:
-        FileNotFoundError: If no file matches.
-        ValueError: If several files match (only possible on a case-sensitive
-            file system).
+    The name is always ``settings  data.txt`` (lower case, two spaces) and is
+    matched exactly, so the result is the same on Windows and on Linux.
     """
-    matches = [
-        p
-        for p in Path(measurement).iterdir()
-        if p.is_file() and p.name.casefold() == SETTINGS_FILENAME.casefold()
-    ]
-    if not matches:
+    path = Path(measurement) / SETTINGS_FILENAME
+    if not any(p.name == SETTINGS_FILENAME and p.is_file() for p in path.parent.iterdir()):
         raise FileNotFoundError(f"No {SETTINGS_FILENAME!r} in {measurement}")
-    if len(matches) > 1:
-        raise ValueError(f"Several settings files in {measurement}: {[p.name for p in matches]}")
-    return matches[0]
+    return path
 
 
 def read_settings(measurement: Path) -> AcquisitionSettings:

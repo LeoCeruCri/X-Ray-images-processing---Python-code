@@ -161,21 +161,16 @@ def test_incomplete_run_needs_explicit_stop(tmp_path):
     run_checks.require_explicit_stop_if_incomplete(_Cfg(tmp_path, stop=4), reports)
 
 
-@pytest.mark.parametrize("name", ["settings  data.txt", "Settings  data.txt"])
-def test_settings_file_is_found_in_either_case(tmp_path, name):
-    (tmp_path / name).write_bytes(RUN_TEXT.encode("utf-8"))
+def test_settings_file_is_found(tmp_path):
+    (tmp_path / "settings  data.txt").write_bytes(RUN_TEXT.encode("utf-8"))
     (tmp_path / "camera 1").mkdir()
     assert settings.read_settings(tmp_path).n_frames == 8100
 
 
-def test_name_with_one_space_is_not_accepted(tmp_path):
-    (tmp_path / "settings data.txt").write_bytes(RUN_TEXT.encode("utf-8"))
+@pytest.mark.parametrize("name", ["settings data.txt", "Settings  data.txt"])
+def test_other_names_are_not_accepted(tmp_path, name):
+    # One space, or a capital S: the exact name is required on every OS
+    # (iterdir compares names exactly even on case-insensitive Windows).
+    (tmp_path / name).write_bytes(RUN_TEXT.encode("utf-8"))
     with pytest.raises(FileNotFoundError):
-        settings.read_settings(tmp_path)
-
-
-def test_two_settings_files_are_refused(tmp_path):
-    (tmp_path / "settings  data.txt").write_bytes(RUN_TEXT.encode("utf-8"))
-    (tmp_path / "Settings  data.txt").write_bytes(RUN_TEXT.encode("utf-8"))
-    with pytest.raises(ValueError, match="Several"):
         settings.read_settings(tmp_path)
