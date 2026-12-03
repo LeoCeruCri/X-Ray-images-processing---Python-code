@@ -26,14 +26,23 @@ from xrayfb.holdup import two_point_holdup
 PLOT_VMIN, PLOT_VMAX = -0.1, 1.1
 
 
-def process_camera(cfg, camera: int) -> np.ndarray:
-    ref_frames = cfg.reference_frames.to_range()
-    dark = io.mean_image(io.camera_folder(cfg.dark, camera), ref_frames)
-    empty = subtract_dark(io.mean_image(io.camera_folder(cfg.empty, camera), ref_frames), dark)
-    packed = subtract_dark(io.mean_image(io.camera_folder(cfg.packed, camera), ref_frames), dark)
-    meas = subtract_dark(
-        io.mean_image(io.camera_folder(cfg.measurement, camera), cfg.frames.to_range()), dark
+def _mean(cfg, measurement_folder, camera: int, frame_range) -> np.ndarray:
+    """Time-averaged image of one camera over ``frame_range``, read in blocks."""
+    folder = io.camera_folder(measurement_folder, camera)
+    last_frame = max(io.list_frames(folder))
+    return io.mean_image(
+        folder,
+        frame_range.resolve(last_frame),
+        block_size=cfg.block_size,
+        first_valid_frame=cfg.first_valid_frame,
     )
+
+
+def process_camera(cfg, camera: int) -> np.ndarray:
+    dark = _mean(cfg, cfg.dark, camera, cfg.reference_frames)
+    empty = subtract_dark(_mean(cfg, cfg.empty, camera, cfg.reference_frames), dark)
+    packed = subtract_dark(_mean(cfg, cfg.packed, camera, cfg.reference_frames), dark)
+    meas = subtract_dark(_mean(cfg, cfg.measurement, camera, cfg.frames), dark)
     # Clip at 1 count so that the logarithm is defined; flagged pixels are rare
     # and appear as outliers in the figure.
     return two_point_holdup(np.maximum(meas, 1), np.maximum(empty, 1), np.maximum(packed, 1))

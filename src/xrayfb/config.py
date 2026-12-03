@@ -14,12 +14,27 @@ import yaml
 
 @dataclass(frozen=True)
 class FrameRange:
+    """Frame numbers ``start, start + step, ...`` below ``stop``.
+
+    ``stop = None`` means "up to the last frame on disk"; it is resolved when
+    the folder is read, because the number of frames differs between cameras
+    in runs with acquisition failures.
+    """
+
     start: int
-    stop: int
+    stop: int | None = None
     step: int = 1
 
-    def to_range(self) -> range:
-        return range(self.start, self.stop, self.step)
+    def __post_init__(self) -> None:
+        if self.step < 1:
+            raise ValueError(f"step must be >= 1, got {self.step}")
+        if self.stop is not None and self.stop <= self.start:
+            raise ValueError(f"stop ({self.stop}) must be greater than start ({self.start})")
+
+    def resolve(self, last_frame: int) -> range:
+        """Frame numbers of this range, with ``stop = None`` set to ``last_frame + 1``."""
+        stop = last_frame + 1 if self.stop is None else self.stop
+        return range(self.start, stop, self.step)
 
 
 @dataclass(frozen=True)
@@ -33,6 +48,8 @@ class RunConfig:
     packed: Path
     frames: FrameRange
     reference_frames: FrameRange
+    first_valid_frame: int
+    block_size: int
 
 
 def load_config(path: Path) -> RunConfig:
@@ -44,6 +61,21 @@ def load_config(path: Path) -> RunConfig:
     output_root = Path(cfg["output_root"])
     if output_root.resolve().is_relative_to(raw_root.resolve()):
         raise ValueError("output_root must not be inside raw_root")
+
+    first_valid_frame = int(cfg["first_valid_frame"])
+    block_size = int(cfg["block_size"])
+    if first_valid_frame < 0:
+        raise ValueError(f"first_valid_frame must be >= 0, got {first_valid_frame}")
+    if block_size < 1:
+        raise ValueError(f"block_size must be >= 1, got {block_size}")
+
+    frames = FrameRange(**cfg["frames"])
+    reference_frames = FrameRange(**cfg["reference_frames"])
+    for name, rng in (("frames", frames), ("reference_frames", reference_frames)):
+        if rng.start < first_valid_frame:
+            raise ValueError(
+                f"{name}.start ({rng.start}) is below first_valid_frame ({first_valid_frame})"
+            )
 
     def raw(key: str) -> Path:
         folder = raw_root / cfg["folders"][key]
@@ -59,6 +91,8 @@ def load_config(path: Path) -> RunConfig:
         dark=raw("dark"),
         empty=raw("empty"),
         packed=raw("packed"),
-        frames=FrameRange(**cfg["frames"]),
-        reference_frames=FrameRange(**cfg["reference_frames"]),
+        frames=frames,
+        reference_frames=reference_frames,
+        first_valid_frame=first_valid_frame,
+        block_size=block_size,
     )
