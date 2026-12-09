@@ -15,7 +15,8 @@ Indicators computed for every frame (all cheap, one pass over the run):
   with respect to the previous frame (counts); sensitive to bands, shifted or
   torn lines and partial frames.
 - ``zero_fraction`` / ``saturated_fraction``: fraction of pixels at 0 counts or
-  at or above the saturation level.
+  at or above the saturation level. The saturated fraction is reported but
+  does not flag frames (see ``FLAGGING_INDICATORS``).
 
 Detection compares each indicator with a baseline window of the same run that
 is known to be free of failures (robust z-score with median and MAD for the
@@ -38,6 +39,10 @@ from xrayfb.io import FrameBlock
 CONTINUOUS_INDICATORS = ("mean", "mean_abs_diff", "max_row_jump", "max_col_jump")
 FRACTION_INDICATORS = ("zero_fraction", "saturated_fraction")
 INDICATORS = CONTINUOUS_INDICATORS + FRACTION_INDICATORS
+# Indicators that can flag a frame. The saturated fraction is reported only:
+# the air beside the column may saturate by design (tube settings were tuned
+# for the column before the runs), so it does not mark acquisition failures.
+FLAGGING_INDICATORS = CONTINUOUS_INDICATORS + ("zero_fraction",)
 # Scale factor that makes the MAD a consistent estimator of the standard
 # deviation for normally distributed data.
 MAD_TO_STD = 1.4826
@@ -161,8 +166,19 @@ def flag_frames(
     for name in FRACTION_INDICATORS:
         excess = indicators[name] - np.median(indicators[name][in_baseline])
         result[name] = excess > thresholds.max_excess_fraction
-    result["any"] = np.logical_or.reduce([result[name] for name in INDICATORS])
+    result["any"] = np.logical_or.reduce([result[name] for name in FLAGGING_INDICATORS])
     return result
+
+
+def flagged_ranges(frames: np.ndarray, flags: np.ndarray) -> list[tuple[int, int]]:
+    """Runs of consecutive flagged frames as (first, last) frame numbers."""
+    hits = frames[np.flatnonzero(flags)]
+    if hits.size == 0:
+        return []
+    breaks = np.flatnonzero(np.diff(hits) != 1)
+    starts = np.concatenate([hits[:1], hits[breaks + 1]])
+    ends = np.concatenate([hits[breaks], hits[-1:]])
+    return [(int(a), int(b)) for a, b in zip(starts, ends, strict=True)]
 
 
 def first_flagged_frame(frames: np.ndarray, flags: np.ndarray) -> int | None:

@@ -46,6 +46,10 @@ def thresholds_from_config(art) -> artifacts.ArtifactThresholds:
     )
 
 
+# Longest list of flagged runs printed per camera; the CSV holds every frame.
+MAX_RANGES_PRINTED = 40
+
+
 def with_progress(
     blocks: Iterator[io.FrameBlock], label: str, n_frames: int, interval_s: float
 ) -> Iterator[io.FrameBlock]:
@@ -92,17 +96,24 @@ def print_camera_summary(camera: int, indicators: dict, flags: dict, thresholds)
         )
     for name in artifacts.FRACTION_INDICATORS:
         excess = indicators[name] - np.median(indicators[name][in_base])
+        note = "" if name in artifacts.FLAGGING_INDICATORS else "   (reported only)"
         print(
             f"  {name:<18} max excess {np.max(excess):.2e}"
-            f"   flagged frames {int(flags[name].sum())}"
+            f"   flagged frames {int(flags[name].sum())}{note}"
         )
     first = artifacts.first_flagged_frame(frames, flags["any"])
-    if first is None:
+    ranges = artifacts.flagged_ranges(frames, flags["any"])
+    if not ranges:
         print("  no frame flagged")
-    else:
-        idx = int(np.flatnonzero(frames == first)[0])
-        which = [n for n in artifacts.INDICATORS if flags[n][idx]]
-        print(f"  first flagged frame {first} ({', '.join(which)})")
+        return first
+    print(f"  flagged frames: {int(flags['any'].sum())} in {len(ranges)} run(s)")
+    for a, b in ranges[:MAX_RANGES_PRINTED]:
+        idx = np.flatnonzero((frames >= a) & (frames <= b))
+        which = [n for n in artifacts.FLAGGING_INDICATORS if flags[n][idx].any()]
+        span = f"{a}" if a == b else f"{a}-{b}"
+        print(f"    {span:<12} ({', '.join(which)})")
+    if len(ranges) > MAX_RANGES_PRINTED:
+        print(f"    ... {len(ranges) - MAX_RANGES_PRINTED} more runs (see the CSV)")
     return first
 
 

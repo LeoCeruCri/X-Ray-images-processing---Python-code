@@ -118,7 +118,6 @@ def _single_repeat(stack):
         (_frozen, "mean_abs_diff"),
         (_dark_band, "zero_fraction"),
         (_shifted, "max_col_jump"),
-        (_saturated, "saturated_fraction"),
         (_single_repeat, "mean_abs_diff"),
     ],
 )
@@ -127,6 +126,24 @@ def test_injected_failure_is_found_at_its_frame(inject, expected_indicator):
     assert first == FAILURE_FRAME
     assert not flags["any"][: frame_index(FAILURE_FRAME)].any()
     assert flags[expected_indicator][frame_index(FAILURE_FRAME)]
+
+
+def test_saturation_is_reported_but_does_not_flag():
+    # Only the saturated fraction changes: reported, but no frame flagged.
+    ind = artifacts.run_indicators(blocks(clean_stack(), 50), SATURATION)
+    ind["saturated_fraction"][frame_index(FAILURE_FRAME)] = 0.5
+    flags = artifacts.flag_frames(ind, THRESHOLDS)
+    assert flags["saturated_fraction"][frame_index(FAILURE_FRAME)]
+    assert not flags["any"].any()
+
+
+def test_isolated_artefacts_are_listed_as_runs():
+    stack = clean_stack()
+    for k in (100, 101, 102, 300):  # a 3-frame and a 1-frame spurious band
+        stack[frame_index(k), 10:16, :] = 0
+    ind, flags, _ = detect(stack)
+    # The frame after a band is flagged too: its row means jump back.
+    assert artifacts.flagged_ranges(ind["frame"], flags["any"]) == [(100, 103), (300, 301)]
 
 
 def test_non_consecutive_frames_are_refused():
