@@ -258,6 +258,9 @@ def first_flagged_frame(frames: np.ndarray, flags: np.ndarray) -> int | None:
 def valid_stop(first_flagged: Sequence[int | None], margin_frames: int) -> int | None:
     """Exclusive stop frame of the part of the run that is valid in every camera.
 
+    Used for runs with lost frames only (decision of 2026-12-09): in complete
+    runs the flagged frames are excluded one by one instead.
+
     Args:
         first_flagged: First flagged frame of each camera (None = no artefact).
         margin_frames: Frames removed before the earliest flagged frame.
@@ -269,6 +272,22 @@ def valid_stop(first_flagged: Sequence[int | None], margin_frames: int) -> int |
         raise ValueError("margin_frames must be >= 0")
     flagged = [f for f in first_flagged if f is not None]
     return None if not flagged else min(flagged) - margin_frames
+
+
+def flagged_table(flagged: Mapping[int, np.ndarray]) -> dict[str, np.ndarray]:
+    """Frames flagged in any camera, with one 0/1 column per camera.
+
+    Args:
+        flagged: camera -> frame numbers flagged in that camera.
+
+    Returns:
+        Columns ``frame`` (sorted union) and ``camera_<n>`` (1 if flagged there).
+    """
+    union = np.unique(np.concatenate([np.asarray(f, dtype=int) for f in flagged.values()]))
+    table = {"frame": union}
+    for camera, frames in flagged.items():
+        table[f"camera_{camera}"] = np.isin(union, frames).astype(int)
+    return table
 
 
 def estimate_lag(a: np.ndarray, b: np.ndarray, max_lag: int) -> tuple[int | None, float]:

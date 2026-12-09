@@ -5,9 +5,11 @@ Usage (from the repository root):
     .venv\\Scripts\\python.exe scripts\\artifact_indicators.py configs\\local\\<run>.yaml
 
 For each camera it writes ``<output_root>/<measurement>/camera N/frame_indicators.csv``
+and, for the run, ``flagged_frames.csv`` (frames flagged in any camera)
 (one row per frame: indicators, robust z-scores and flags; ~1 MB for 8100
-frames) and prints a summary. It then prints the exclusive stop frame of the
-part of the run valid in every camera and a cross-camera lag check of the
+frames) and prints a summary. In a complete run the flagged frames are
+excluded one by one; in a run with lost frames it prints the exclusive stop
+frame of the part valid in every camera (decision of 2026-12-09) and a cross-camera lag check of the
 mean-intensity series (lag 0 in every window is expected while all cameras
 are complete).
 
@@ -160,7 +162,9 @@ def main() -> None:
     thresholds = thresholds_from_config(cfg.artifacts)
     # Same checks as before any processing; an incomplete measurement is
     # expected here (this script finds where its valid part ends).
-    print(format_report(verify_run(cfg)))
+    reports = verify_run(cfg)
+    print(format_report(reports))
+    complete = all(reports["measurement"].complete.values())
     print(
         "\nComputing indicators (reads every frame of every camera; on an external"
         " disk this takes several minutes per camera)...",
@@ -169,7 +173,7 @@ def main() -> None:
 
     out_dir = cfg.output_root / cfg.measurement.relative_to(cfg.raw_root)
 
-    first_flagged, means = [], {}
+    first_flagged, means, flagged = [], {}, {}
     for camera in cfg.cameras:
         indicators, flags = analyse_camera(cfg, camera, thresholds, args.progress_seconds)
         artifacts.write_indicators_csv(
@@ -179,9 +183,24 @@ def main() -> None:
         )
         first_flagged.append(print_camera_summary(camera, indicators, flags, thresholds))
         means[camera] = indicators["mean"]
+        flagged[camera] = indicators["frame"][flags["any"]]
 
-    stop = artifacts.valid_stop(first_flagged, thresholds.margin_frames)
-    print("\nValid in every camera:", "whole run" if stop is None else f"frames < {stop}")
+    table = artifacts.flagged_table(flagged)
+    artifacts.write_indicators_csv(out_dir / "flagged_frames.csv", table, raw_root=cfg.raw_root)
+    if complete:
+        # Complete run: no frame was lost, so the index-based synchronisation
+        # holds everywhere; artefacts are isolated and excluded one by one.
+        print(
+            f"\nComplete run: no truncation. {table['frame'].size} frame(s) flagged in any"
+            " camera, to be excluded (flagged_frames.csv)."
+        )
+    else:
+        # Lost frames: the cameras drift apart after the first failure.
+        stop = artifacts.valid_stop(first_flagged, thresholds.margin_frames)
+        print(
+            "\nIncomplete run. Valid in every camera:",
+            "whole run" if stop is None else f"frames < {stop}",
+        )
     print_lag_check(
         means, cfg.frames.start, cfg.artifacts.lag_window_frames, cfg.artifacts.max_lag_frames
     )

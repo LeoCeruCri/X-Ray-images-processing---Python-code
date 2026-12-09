@@ -266,8 +266,9 @@ def _settings_text(n_frames):
     return SETTINGS_TEXT.replace("Frames:    \t8100", f"Frames:    \t{n_frames}")
 
 
-def test_script_end_to_end(tmp_path, monkeypatch, capsys):
-    """Three cameras on disk; camera 2 freezes at FAILURE_FRAME."""
+def _run_script(tmp_path, monkeypatch, capsys, last_frame_cam2=N_FRAMES):
+    """Three cameras on disk; camera 2 freezes at FAILURE_FRAME and keeps only
+    ``last_frame_cam2`` frames (fewer than announced = lost frames)."""
     sys.path.insert(0, "scripts")
     import artifact_indicators
 
@@ -277,7 +278,7 @@ def test_script_end_to_end(tmp_path, monkeypatch, capsys):
         folder.mkdir(parents=True)
         stack = clean_stack(seed=cam)
         if cam == 2:
-            stack = _frozen(stack)
+            stack = _frozen(stack)[: last_frame_cam2 - FIRST_FRAME + 1]
         (folder / "img_0.tif").write_bytes(b"leftover")  # must never be read
         for i, img in enumerate(stack):
             tifffile.imwrite(folder / f"img_{FIRST_FRAME + i}.tif", img.astype(np.uint16))
@@ -318,10 +319,31 @@ def test_script_end_to_end(tmp_path, monkeypatch, capsys):
     path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["artifact_indicators.py", str(path)])
     artifact_indicators.main()
+    return capsys.readouterr().out, tmp_path / "processed" / "meas"
 
-    out = capsys.readouterr().out
+
+def test_script_on_incomplete_run_truncates(tmp_path, monkeypatch, capsys):
+    out, out_dir = _run_script(tmp_path, monkeypatch, capsys, last_frame_cam2=550)
     assert out.startswith("Folder")  # run checks printed first
+    assert "INCOMPLETE" in out
     assert f"camera 3: {N_FRAMES}/{N_FRAMES} frames" in out  # progress reaches the end
-    assert f"Valid in every camera: frames < {FAILURE_FRAME - THRESHOLDS.margin_frames}" in out
-    csv_path = tmp_path / "processed" / "meas" / "camera 2" / "frame_indicators.csv"
-    assert len(csv_path.read_text(encoding="utf-8").splitlines()) == N_FRAMES + 1
+    expected_stop = FAILURE_FRAME - THRESHOLDS.margin_frames
+    assert f"Incomplete run. Valid in every camera: frames < {expected_stop}" in out
+    lines = (out_dir / "camera 2" / "frame_indicators.csv").read_text(encoding="utf-8")
+    assert len(lines.splitlines()) == 550 + 1
+
+
+def test_script_on_complete_run_excludes_frames(tmp_path, monkeypatch, capsys):
+    out, out_dir = _run_script(tmp_path, monkeypatch, capsys)
+    assert "Complete run: no truncation." in out
+    rows = (out_dir / "flagged_frames.csv").read_text(encoding="utf-8").splitlines()
+    assert rows[0] == "frame,camera_1,camera_2,camera_3"
+    assert rows[1] == f"{FAILURE_FRAME},0,1,0"  # frozen camera 2 from FAILURE_FRAME on
+
+
+def test_flagged_table_marks_cameras():
+    table = artifacts.flagged_table({1: np.array([5, 9]), 2: np.array([9]), 3: np.array([])})
+    np.testing.assert_array_equal(table["frame"], [5, 9])
+    np.testing.assert_array_equal(table["camera_1"], [1, 1])
+    np.testing.assert_array_equal(table["camera_2"], [0, 1])
+    np.testing.assert_array_equal(table["camera_3"], [0, 0])
