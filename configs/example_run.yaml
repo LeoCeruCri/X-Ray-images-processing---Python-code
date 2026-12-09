@@ -72,3 +72,32 @@ artifacts:
   # Cross-camera check: window length and largest lag searched (frames).
   lag_window_frames: 1350
   max_lag_frames: 45
+
+# Rows at the top of the image without signal (stop exclusive). In the small-bed
+# data rows 0-12 are black and row 13 is attenuated in every frame. They are not
+# interpolated: they are left out of the analysis (NaN in derived images).
+excluded_rows: {start: 0, stop: 14}
+
+# Dead pixel lines at the detector module seams (xrayfb.dead_pixels).
+dead_pixels:
+  # Line map in detector coordinates, from RikVolger/3ct-tools (MIT). Path relative
+  # to the folder of this file (from configs/local/: '../detector/...').
+  line_map: 'detector/dead_pixel_lines.yaml'
+  # Shift (px) of the map lines in this campaign, per camera; positive = towards
+  # higher column (row) numbers. The lines move 1-2 px between campaigns. Set them
+  # from the output of scripts/check_dead_pixels.py; processing stops if they do
+  # not match the empty-bed image.
+  shifts:
+    1: {columns_top: 0, columns_bottom: 0, columns_full: 0, seam_row: 0}
+    2: {columns_top: 0, columns_bottom: 0, columns_full: 0, seam_row: 0}
+    3: {columns_top: 0, columns_bottom: 0, columns_full: 0, seam_row: 0}
+  # Dead rows on each side of the seam centre. 3ct-tools corrects one row (0); in
+  # the small-bed data rows 414-416 are dead (1).
+  seam_half_width: 1
+  # Thresholds of the automatic checks. PROVISIONAL: to be fixed from the first
+  # output of scripts/check_dead_pixels.py on the empty bed.
+  check:
+    max_shift: 3              # px searched on each side of the configured position
+    max_line_ratio: 0.5       # mapped line: I / I_interpolated must stay below this
+    residual_window: 9        # px (odd); running median for the local-minimum search
+    residual_tolerance: 0.02  # corrected profile may not dip more than 2 % below it
