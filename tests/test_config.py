@@ -59,3 +59,18 @@ def test_missing_parameter_is_an_error(tmp_path):
 def test_acquisition_section_is_read(tmp_path):
     acq = load_config(_write_config(tmp_path)).acquisition
     assert (acq.start_line, acq.stop_line, acq.framerate_hz) == (360, 1150, 45.0)
+
+
+@pytest.mark.parametrize("key", ["raw_root", "output_root"])
+def test_relative_roots_are_refused(tmp_path, key):
+    # "D:" (no backslash) is relative on Windows; a plain relative path behaves
+    # the same way on every OS, so it stands in for it here.
+    with pytest.raises(ValueError, match="absolute"):
+        load_config(_write_config(tmp_path, **{key: "relative/folder"}))
+
+
+def test_bare_windows_drive_is_not_absolute():
+    from pathlib import PureWindowsPath
+
+    assert not PureWindowsPath("D:").is_absolute()
+    assert PureWindowsPath("D:\\").is_absolute()

@@ -55,6 +55,20 @@ class RunConfig:
     acquisition: ExpectedAcquisition
 
 
+def _require_absolute(name: str, path: Path) -> None:
+    """Refuse relative roots.
+
+    A relative root would depend on the working directory. On Windows this
+    includes a bare drive such as ``D:``, which means "the current folder of
+    drive D", not its root; the root is ``D:\\``.
+    """
+    if not path.is_absolute():
+        raise ValueError(
+            f"{name} must be an absolute path, got {str(path)!r}"
+            " (on Windows write the drive root with a backslash, e.g. 'D:\\')"
+        )
+
+
 def load_config(path: Path) -> RunConfig:
     """Read a run configuration and check that the referenced folders exist."""
     with open(path, encoding="utf-8") as fh:
@@ -62,6 +76,8 @@ def load_config(path: Path) -> RunConfig:
 
     raw_root = Path(cfg["raw_root"])
     output_root = Path(cfg["output_root"])
+    for name, root in (("raw_root", raw_root), ("output_root", output_root)):
+        _require_absolute(name, root)
     if output_root.resolve().is_relative_to(raw_root.resolve()):
         raise ValueError("output_root must not be inside raw_root")
 
