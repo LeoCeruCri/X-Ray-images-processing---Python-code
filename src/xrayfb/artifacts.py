@@ -14,6 +14,18 @@ Indicators computed for every frame (all cheap, one pass over the run):
 - ``max_row_jump`` / ``max_col_jump``: largest change of a row / column mean
   with respect to the previous frame (counts); sensitive to bands, shifted or
   torn lines and partial frames.
+- ``row_seam`` (profile, one value per pair of adjacent rows): mean over the
+  columns of |I(r+1) - I(r)| in the same frame. Bubbles are continuous from
+  one row to the next, so a band of rows taken from another frame shows up
+  as a seam at its edges, whether the foreign content is older or newer.
+- ``row_change`` (profile, one value per row): mean over the columns of
+  |I_t(r) - I_{t-1}(r)|. A band copied from the previous frame gives ~0,
+  which detector noise rules out in a healthy row. Scored as a ratio, not a
+  z-score: the smallest row_change / (baseline median of that row) over the
+  rows (``row_change_ratio``); flagged below ``min_row_change_ratio``.
+  Each row (or row pair) is compared with its own behaviour in the baseline,
+  so permanent dead rows (zero baseline) do not raise alarms. The row_seam
+  score is the largest |robust z| over the row pairs (``row_seam_z``).
 - ``zero_fraction`` / ``saturated_fraction``: fraction of pixels at 0 counts or
   at or above the saturation level. The saturated fraction is reported but
   does not flag frames (see ``FLAGGING_INDICATORS``).
@@ -42,7 +54,10 @@ INDICATORS = CONTINUOUS_INDICATORS + FRACTION_INDICATORS
 # Indicators that can flag a frame. The saturated fraction is reported only:
 # the air beside the column may saturate by design (tube settings were tuned
 # for the column before the runs), so it does not mark acquisition failures.
-FLAGGING_INDICATORS = CONTINUOUS_INDICATORS + ("zero_fraction",)
+# Row-profile indicators (2D: frames x rows), scored per row against the
+# baseline; they flag frames with their own threshold (max_abs_row_z).
+PROFILE_INDICATORS = ("row_seam", "row_change")
+FLAGGING_INDICATORS = CONTINUOUS_INDICATORS + ("zero_fraction",) + PROFILE_INDICATORS
 # Scale factor that makes the MAD a consistent estimator of the standard
 # deviation for normally distributed data.
 MAD_TO_STD = 1.4826
@@ -59,6 +74,10 @@ class ArtifactThresholds:
             continuous indicators.
         max_excess_fraction: Largest increase of the zero / saturated pixel
             fraction over its baseline median.
+        max_abs_row_z: Largest |robust z| accepted for any row pair of
+            ``row_seam``.
+        min_row_change_ratio: Smallest accepted ratio of a row's change to
+            its baseline median (``row_change``; a copied row gives ~0).
         margin_frames: Frames removed before the first flagged frame.
     """
 
@@ -66,6 +85,8 @@ class ArtifactThresholds:
     baseline_frames: range
     max_abs_robust_z: float
     max_excess_fraction: float
+    max_abs_row_z: float
+    min_row_change_ratio: float
     margin_frames: int
 
 
@@ -85,7 +106,10 @@ def block_indicators(
     """
     n_frames = block.shape[0]
     n_pixels = block.shape[1] * block.shape[2]
+    n_rows = block.shape[1]
     out = {name: np.full(n_frames, np.nan) for name in INDICATORS}
+    out["row_seam"] = np.full((n_frames, n_rows - 1), np.nan)
+    out["row_change"] = np.full((n_frames, n_rows), np.nan)
     if previous is not None:
         prev_rows = previous.mean(axis=1, dtype=np.float64)
         prev_cols = previous.mean(axis=0, dtype=np.float64)
@@ -95,8 +119,11 @@ def block_indicators(
         out["mean"][i] = frame.mean(dtype=np.float64)
         out["zero_fraction"][i] = np.count_nonzero(frame <= 0) / n_pixels
         out["saturated_fraction"][i] = np.count_nonzero(frame >= saturation_level) / n_pixels
+        out["row_seam"][i] = np.abs(np.diff(frame, axis=0)).mean(axis=1, dtype=np.float64)
         if previous is not None:
-            out["mean_abs_diff"][i] = np.abs(frame - previous).mean(dtype=np.float64)
+            change = np.abs(frame - previous)
+            out["mean_abs_diff"][i] = change.mean(dtype=np.float64)
+            out["row_change"][i] = change.mean(axis=1, dtype=np.float64)
             out["max_row_jump"][i] = np.abs(row_means - prev_rows).max()
             out["max_col_jump"][i] = np.abs(col_means - prev_cols).max()
         previous, prev_rows, prev_cols = frame, row_means, col_means
@@ -146,13 +173,48 @@ def robust_z(values: np.ndarray, baseline: np.ndarray) -> np.ndarray:
     return np.where(values == median, 0.0, z)
 
 
+def profile_score(profiles: np.ndarray, in_baseline: np.ndarray) -> np.ndarray:
+    """Largest |robust z| over the rows of each frame.
+
+    Each column of ``profiles`` (one row, or row pair, of the image) is scored
+    against its own median and MAD over the baseline frames. Rows with no
+    spread in the baseline (e.g. permanently dead rows) are ignored. Frames
+    whose profile is all NaN (the first frame for ``row_change``) score NaN.
+    """
+    base = profiles[in_baseline]
+    median = np.nanmedian(base, axis=0)
+    spread = MAD_TO_STD * np.nanmedian(np.abs(base - median), axis=0)
+    usable = spread > 0
+    z = np.abs(profiles[:, usable] - median[usable]) / spread[usable]
+    score = np.full(profiles.shape[0], np.nan)
+    has_data = ~np.isnan(z).all(axis=1)
+    score[has_data] = np.nanmax(z[has_data], axis=1)
+    return score
+
+
+def profile_min_ratio(profiles: np.ndarray, in_baseline: np.ndarray) -> np.ndarray:
+    """Smallest value / (baseline median) over the rows of each frame.
+
+    Rows whose baseline median is not positive (dead rows) are ignored.
+    Frames whose profile is all NaN score NaN.
+    """
+    median = np.nanmedian(profiles[in_baseline], axis=0)
+    usable = median > 0
+    ratio = profiles[:, usable] / median[usable]
+    score = np.full(profiles.shape[0], np.nan)
+    has_data = ~np.isnan(ratio).all(axis=1)
+    score[has_data] = np.nanmin(ratio[has_data], axis=1)
+    return score
+
+
 def flag_frames(
     indicators: Mapping[str, np.ndarray], thresholds: ArtifactThresholds
 ) -> dict[str, np.ndarray]:
     """Boolean flag per frame and per indicator (True = artefact suspected).
 
-    Also returns ``any`` (True if any indicator is flagged) and, for the
-    continuous indicators, ``<name>_z`` with the robust z-scores.
+    Also returns ``any`` (True if any flagging indicator fires) and
+    ``<name>_z`` with the robust z-scores of the continuous indicators,
+    ``row_seam_z`` and ``row_change_ratio`` (per-frame row-profile scores).
     """
     frames = indicators["frame"]
     in_baseline = np.isin(frames, np.asarray(thresholds.baseline_frames))
@@ -166,6 +228,12 @@ def flag_frames(
     for name in FRACTION_INDICATORS:
         excess = indicators[name] - np.median(indicators[name][in_baseline])
         result[name] = excess > thresholds.max_excess_fraction
+    seam = profile_score(indicators["row_seam"], in_baseline)
+    result["row_seam_z"] = seam
+    result["row_seam"] = seam > thresholds.max_abs_row_z  # NaN -> False
+    change = profile_min_ratio(indicators["row_change"], in_baseline)
+    result["row_change_ratio"] = change
+    result["row_change"] = change < thresholds.min_row_change_ratio  # NaN -> False
     result["any"] = np.logical_or.reduce([result[name] for name in FLAGGING_INDICATORS])
     return result
 

@@ -32,6 +32,8 @@ THRESHOLDS = artifacts.ArtifactThresholds(
     baseline_frames=range(FIRST_FRAME, FIRST_FRAME + 200),
     max_abs_robust_z=10.0,
     max_excess_fraction=1e-3,
+    max_abs_row_z=20.0,
+    min_row_change_ratio=0.2,
     margin_frames=45,
 )
 
@@ -144,6 +146,47 @@ def test_isolated_artefacts_are_listed_as_runs():
     ind, flags, _ = detect(stack)
     # The frame after a band is flagged too: its row means jump back.
     assert artifacts.flagged_ranges(ind["frame"], flags["any"]) == [(100, 103), (300, 301)]
+
+
+def _bubbly_stack(seed=3):
+    """Clean run plus moving local dips (bubbles), so that rows differ in time."""
+    stack = clean_stack(seed=seed)
+    rows, cols = np.mgrid[0 : SHAPE[0], 0 : SHAPE[1]]
+    for t in range(N_FRAMES):
+        # Smooth path: a bubble moves a fraction of a pixel per frame.
+        r0 = SHAPE[0] / 2 + 12 * np.sin(2 * np.pi * t / 97 + seed)
+        c0 = SHAPE[1] / 2 + 25 * np.sin(2 * np.pi * t / 150)
+        bubble = np.exp(-((rows - r0) ** 2 + (cols - c0) ** 2) / (2 * 4.0**2))
+        stack[t] *= (1 - 0.3 * bubble).astype(np.float32)
+    return stack
+
+
+def test_band_from_another_frame_is_found_by_the_seam():
+    # Rows 12-17 of the failure frame come from 37 frames earlier (content of
+    # another instant), as in the bands seen in Plate7_30Lmin.
+    stack = _bubbly_stack()
+    k = frame_index(FAILURE_FRAME)
+    stack[k, 12:18] = stack[k - 37, 12:18]
+    _, flags, first = detect(stack)
+    assert first == FAILURE_FRAME
+    assert flags["row_seam"][k]
+    assert not flags["any"][:k].any()
+
+
+def test_band_copied_from_previous_frame_is_found_by_row_change():
+    stack = _bubbly_stack()
+    k = frame_index(FAILURE_FRAME)
+    stack[k, 20:26] = stack[k - 1, 20:26]  # stale rows: no change at all
+    _, flags, first = detect(stack)
+    assert first == FAILURE_FRAME
+    assert flags["row_change"][k]
+
+
+def test_permanent_dead_rows_raise_no_alarm():
+    stack = _bubbly_stack()
+    stack[:, :3] = 0  # dead rows at the top of every frame, as in the detector
+    _, _, first = detect(stack)
+    assert first is None
 
 
 def test_non_consecutive_frames_are_refused():
@@ -264,6 +307,8 @@ def test_script_end_to_end(tmp_path, monkeypatch, capsys):
             "baseline_frames": {"start": FIRST_FRAME, "stop": FIRST_FRAME + 200},
             "max_abs_robust_z": THRESHOLDS.max_abs_robust_z,
             "max_excess_fraction": THRESHOLDS.max_excess_fraction,
+            "max_abs_row_z": THRESHOLDS.max_abs_row_z,
+            "min_row_change_ratio": THRESHOLDS.min_row_change_ratio,
             "margin_frames": THRESHOLDS.margin_frames,
             "lag_window_frames": 150,
             "max_lag_frames": 10,

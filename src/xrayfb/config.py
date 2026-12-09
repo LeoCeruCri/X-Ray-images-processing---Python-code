@@ -47,6 +47,8 @@ class ArtifactConfig:
     baseline_frames: FrameRange
     max_abs_robust_z: float
     max_excess_fraction: float
+    max_abs_row_z: float
+    min_row_change_ratio: float
     margin_frames: int
     lag_window_frames: int
     max_lag_frames: int
@@ -79,6 +81,8 @@ def _load_artifacts(section: dict | None, first_valid_frame: int) -> ArtifactCon
         baseline_frames=FrameRange(**section["baseline_frames"]),
         max_abs_robust_z=float(section["max_abs_robust_z"]),
         max_excess_fraction=float(section["max_excess_fraction"]),
+        max_abs_row_z=float(section["max_abs_row_z"]),
+        min_row_change_ratio=float(section["min_row_change_ratio"]),
         margin_frames=int(section["margin_frames"]),
         lag_window_frames=int(section["lag_window_frames"]),
         max_lag_frames=int(section["max_lag_frames"]),

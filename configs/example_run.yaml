@@ -46,8 +46,9 @@ reference_frames: {start: 20, stop: 120, step: 1}
 artifacts:
   # Counts taken as saturated (14-bit detector stored in 16-bit TIFF).
   saturation_level: 16383
-  # Frames assumed free of failures, used as baseline (30 s at 45 Hz). In
-  # Plate7_30Lmin at least the first minute is normal in the three cameras.
+  # Frames used as baseline (30 s at 45 Hz): the images in it must be free of
+  # artefacts. Lost frames do not matter here (in Plate7_30Lmin camera 2 already
+  # loses frames around frame 810, but its images stay correct).
   baseline_frames: {start: 1, stop: 1351}
   # Largest |robust z| (median/MAD of the baseline) accepted for mean,
   # mean_abs_diff, max_row_jump and max_col_jump. Plate6_30Lmin (complete run):
@@ -57,6 +58,13 @@ artifacts:
   # 0 without artefacts, 6.7e-3 at frame 6233). The saturated fraction is only
   # reported: the air beside the column may saturate by design.
   max_excess_fraction: 0.001
+  # Bands of rows from another frame (seen in Plate7_30Lmin). PROVISIONAL,
+  # calibrate on Plate6_30Lmin (complete run):
+  # largest |robust z| of any row pair for row_seam (seam at the band edges),
+  max_abs_row_z: 20.0
+  # smallest change of a row vs the previous frame, relative to its typical
+  # value, for row_change (a row copied from the previous frame gives ~0).
+  min_row_change_ratio: 0.2
   # Frames removed before the first flagged frame (1 s at 45 Hz).
   margin_frames: 45
   # Cross-camera check: window length and largest lag searched (frames).

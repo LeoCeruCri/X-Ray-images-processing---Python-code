@@ -61,6 +61,8 @@ ARTIFACTS = {
     "baseline_frames": {"start": 1, "stop": 1351},
     "max_abs_robust_z": 10.0,
     "max_excess_fraction": 0.001,
+    "max_abs_row_z": 20.0,
+    "min_row_change_ratio": 0.2,
     "margin_frames": 45,
     "lag_window_frames": 1350,
     "max_lag_frames": 45,

@@ -42,6 +42,8 @@ def thresholds_from_config(art) -> artifacts.ArtifactThresholds:
         ),
         max_abs_robust_z=art.max_abs_robust_z,
         max_excess_fraction=art.max_excess_fraction,
+        max_abs_row_z=art.max_abs_row_z,
+        min_row_change_ratio=art.min_row_change_ratio,
         margin_frames=art.margin_frames,
     )
 
@@ -94,6 +96,16 @@ def print_camera_summary(camera: int, indicators: dict, flags: dict, thresholds)
             f"  {name:<18} max|z| baseline {np.nanmax(z[in_base]):8.2f}"
             f"   whole run {np.nanmax(z):8.2f}   flagged frames {int(flags[name].sum())}"
         )
+    seam = flags["row_seam_z"]
+    print(
+        f"  {'row_seam':<18} max row|z| baseline {np.nanmax(seam[in_base]):6.2f}"
+        f"   whole run {np.nanmax(seam):8.2f}   flagged frames {int(flags['row_seam'].sum())}"
+    )
+    ratio = flags["row_change_ratio"]
+    print(
+        f"  {'row_change':<18} min ratio baseline {np.nanmin(ratio[in_base]):6.3f}"
+        f"   whole run {np.nanmin(ratio):8.3f}   flagged frames {int(flags['row_change'].sum())}"
+    )
     for name in artifacts.FRACTION_INDICATORS:
         excess = indicators[name] - np.median(indicators[name][in_base])
         note = "" if name in artifacts.FLAGGING_INDICATORS else "   (reported only)"
@@ -162,7 +174,7 @@ def main() -> None:
         indicators, flags = analyse_camera(cfg, camera, thresholds, args.progress_seconds)
         artifacts.write_indicators_csv(
             out_dir / f"camera {camera}" / "frame_indicators.csv",
-            {**indicators, **flags},
+            {k: v for k, v in {**indicators, **flags}.items() if np.ndim(v) == 1},
             raw_root=cfg.raw_root,
         )
         first_flagged.append(print_camera_summary(camera, indicators, flags, thresholds))
