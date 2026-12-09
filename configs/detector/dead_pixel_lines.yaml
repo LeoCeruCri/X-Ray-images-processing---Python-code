@@ -1,0 +1,40 @@
+# Dead pixel lines at the module seams of the three X-ray detectors, in DETECTOR
+# coordinates (row 0 = first detector row; columns 0-1547).
+#
+# Source: RikVolger/3ct-tools, src/tri_ct_tools/preprocess/dead_pixel_lines.yaml
+# (horizontal and vertical lines) and dead_pixels.py (seam row 763, row offset 12),
+# commit b3ae628 (2026-06-01). MIT License, Copyright (c) 2025 Rik Volger; full text
+# in LICENSE-3ct-tools next to this file. Column lists copied unchanged; only the
+# key names differ (vertical.top -> columns_top, vertical.bot -> columns_bottom,
+# double_vert -> columns_full).
+#
+# This file stays as published. The lines shift by 1-2 px between campaigns: those
+# shifts go in the run YAML (dead_pixels.shifts) and are checked against the
+# empty-bed image by xrayfb.dead_pixels.verify_line_positions.
+
+# Number of detector columns (image width).
+detector_columns: 1548
+
+# Detector row of the horizontal module seam ("hline" in 3ct-tools). Columns in
+# columns_top are dead above it, those in columns_bottom below it.
+seam_row: 763
+
+# In VROI mode, image row 0 corresponds to detector row start_line - 12.
+# 3ct-tools applies the 12 without explanation; on the small-bed data
+# (start_line 360) the seam appears at image rows 414-416, i.e. centred on
+# 763 - (360 - 12) = 415, which confirms it for that VROI.
+readout_row_offset: 12
+
+cameras:
+  1:
+    columns_top: [44, 130, 216, 302, 388, 474, 485, 517, 561, 647, 733, 819, 905, 991, 1034, 1078, 1164, 1220, 1250, 1336, 1422, 1508]
+    columns_bottom: [44, 130, 216, 302, 388, 474, 485, 518, 561, 647, 695, 733, 819, 905, 991, 1035, 1078, 1164, 1220, 1250, 1336, 1422, 1508]
+    columns_full: [774, 775]
+  2:
+    columns_top: [44, 130, 198, 216, 302, 388, 474, 489, 517, 561, 647, 733, 819, 905, 991, 1034, 1078, 1164, 1250, 1336, 1422, 1508]
+    columns_bottom: [43, 129, 215, 301, 387, 473, 517, 560, 646, 732, 818, 904, 990, 1034, 1077, 1163, 1249, 1335, 1421, 1507]
+    columns_full: [774, 775]
+  3:
+    columns_top: [44, 130, 216, 302, 388, 474, 517, 561, 647, 733, 819, 905, 991, 1034, 1078, 1164, 1250, 1336, 1422, 1508]
+    columns_bottom: [43, 129, 215, 301, 387, 473, 517, 560, 646, 732, 818, 904, 990, 1034, 1077, 1163, 1249, 1335, 1421, 1507]
+    columns_full: [774, 775]
