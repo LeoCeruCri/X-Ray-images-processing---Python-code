@@ -259,6 +259,7 @@ def test_script_end_to_end(tmp_path, monkeypatch, capsys):
 
     out = capsys.readouterr().out
     assert out.startswith("Folder")  # run checks printed first
+    assert f"camera 3: {N_FRAMES}/{N_FRAMES} frames" in out  # progress reaches the end
     assert f"Valid in every camera: frames < {FAILURE_FRAME - THRESHOLDS.margin_frames}" in out
     csv_path = tmp_path / "processed" / "meas" / "camera 2" / "frame_indicators.csv"
     assert len(csv_path.read_text(encoding="utf-8").splitlines()) == N_FRAMES + 1

@@ -22,6 +22,8 @@ complete runs first and use the largest |z| and excess printed there to set them
 from __future__ import annotations
 
 import argparse
+import time
+from collections.abc import Iterator
 from itertools import combinations
 from pathlib import Path
 
@@ -44,12 +46,35 @@ def thresholds_from_config(art) -> artifacts.ArtifactThresholds:
     )
 
 
-def analyse_camera(cfg, camera: int, thresholds) -> tuple[dict, dict]:
+def with_progress(
+    blocks: Iterator[io.FrameBlock], label: str, n_frames: int, interval_s: float
+) -> Iterator[io.FrameBlock]:
+    """Pass blocks through, printing frames done, elapsed time and an estimate
+    of the time left at most every ``interval_s`` seconds (and at the end)."""
+    start = last_print = time.perf_counter()
+    done = 0
+    for block in blocks:
+        yield block
+        done += block.frames.size
+        now = time.perf_counter()
+        if now - last_print >= interval_s or done == n_frames:
+            elapsed = now - start
+            left = elapsed / done * (n_frames - done)
+            print(
+                f"  {label}: {done}/{n_frames} frames, {elapsed / 60:.1f} min elapsed,"
+                f" ~{left / 60:.1f} min left",
+                flush=True,
+            )
+            last_print = now
+
+
+def analyse_camera(cfg, camera: int, thresholds, progress_s: float) -> tuple[dict, dict]:
     folder = io.camera_folder(cfg.measurement, camera)
     if cfg.frames.step != 1:
         raise ValueError("Artefact indicators need frames.step = 1")
     frames = cfg.frames.resolve(max(io.list_frames(folder)))
     blocks = io.iter_blocks(folder, frames, cfg.block_size, cfg.first_valid_frame)
+    blocks = with_progress(blocks, f"camera {camera}", len(frames), progress_s)
     indicators = artifacts.run_indicators(blocks, thresholds.saturation_level)
     flags = artifacts.flag_frames(indicators, thresholds)
     return indicators, flags
@@ -99,6 +124,12 @@ def print_lag_check(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("config", type=Path)
+    parser.add_argument(
+        "--progress-seconds",
+        type=float,
+        default=30.0,
+        help="Seconds between progress lines (default 30).",
+    )
     args = parser.parse_args()
     cfg = load_config(args.config)
     if cfg.artifacts is None:
@@ -107,12 +138,17 @@ def main() -> None:
     # Same checks as before any processing; an incomplete measurement is
     # expected here (this script finds where its valid part ends).
     print(format_report(verify_run(cfg)))
+    print(
+        "\nComputing indicators (reads every frame of every camera; on an external"
+        " disk this takes several minutes per camera)...",
+        flush=True,
+    )
 
     out_dir = cfg.output_root / cfg.measurement.relative_to(cfg.raw_root)
 
     first_flagged, means = [], {}
     for camera in cfg.cameras:
-        indicators, flags = analyse_camera(cfg, camera, thresholds)
+        indicators, flags = analyse_camera(cfg, camera, thresholds, args.progress_seconds)
         artifacts.write_indicators_csv(
             out_dir / f"camera {camera}" / "frame_indicators.csv",
             {**indicators, **flags},
