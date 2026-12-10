@@ -96,6 +96,35 @@ def load_line_map(path: Path) -> DetectorLineMap:
     )
 
 
+def without_absent_lines(
+    line_map: DetectorLineMap, absent: Mapping[int, Mapping[str, Iterable[int]]]
+) -> DetectorLineMap:
+    """Copy of ``line_map`` without the lines that are not dead in a campaign.
+
+    ``absent`` maps camera -> kind (``COLUMN_KINDS``) -> detector columns, as
+    written in the map (before the campaign shift).
+
+    Raises:
+        KeyError: Unknown camera or kind.
+        ValueError: A column that is not in the map for that camera and kind.
+    """
+    cameras = dict(line_map.cameras)
+    for cam, kinds in absent.items():
+        if cam not in cameras:
+            raise KeyError(f"dead_pixels.absent: camera {cam} is not in the line map")
+        lines = {kind: getattr(cameras[cam], kind) for kind in COLUMN_KINDS}
+        for kind, cols in kinds.items():
+            if kind not in COLUMN_KINDS:
+                raise KeyError(f"dead_pixels.absent: unknown kind {kind!r} (camera {cam})")
+            cols = {int(c) for c in cols}
+            unknown = sorted(cols - set(lines[kind]))
+            if unknown:
+                raise ValueError(f"dead_pixels.absent: camera {cam} {kind} has no column {unknown}")
+            lines[kind] = tuple(c for c in lines[kind] if c not in cols)
+        cameras[cam] = CameraLines(**lines)
+    return replace(line_map, cameras=cameras)
+
+
 def first_detector_row(start_line: int, readout_row_offset: int) -> int:
     """Detector row shown in image row 0 for a VROI starting at ``start_line``.
 
@@ -211,7 +240,9 @@ def parse_dead_pixel_settings(
         return None
     if "excluded_rows" not in cfg:
         raise KeyError("A run YAML with dead_pixels also needs excluded_rows")
-    line_map = load_line_map(Path(config_dir) / dp["line_map"])
+    # Lines of the published map that are not dead in this campaign.
+    absent = {int(cam): kinds for cam, kinds in (dp.get("absent") or {}).items()}
+    line_map = without_absent_lines(load_line_map(Path(config_dir) / dp["line_map"]), absent)
 
     shifts = {
         int(cam): LineShifts(**{k: int(v) for k, v in s.items()}) for cam, s in dp["shifts"].items()
@@ -588,6 +619,9 @@ def format_checks(camera: int, checks: list[KindCheck]) -> str:
             lines.append(
                 f"    worst line ratio at configured shift: {worst:.3f} (limit {c.max_line_ratio})"
             )
+        if c.ratios:
+            each = ", ".join(f"{k.removeprefix('col ')}: {v:.2f}" for k, v in c.ratios.items())
+            lines.append(f"    line ratios at configured shift: {each}")
         if c.missing_lines and len(c.missing_lines) == len(c.ratios):
             lines.append(f"    none of the {len(c.ratios)} lines found at the configured position")
         elif c.missing_lines:

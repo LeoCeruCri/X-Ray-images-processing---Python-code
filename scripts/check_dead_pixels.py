@@ -12,7 +12,10 @@ For each camera it uses the time-averaged, dark-corrected empty bed
 2. the local minima of the uncorrected profiles that are NOT on a mapped
    line (dead lines missing from the map);
 3. the local minima left after the correction (must be none);
-4. the mean level of the excluded rows next to the first analysed row.
+4. the median level of the first and last rows and columns (to locate bands
+   without signal at the image edges);
+5. with --rows / --columns, the profile values in chosen windows, to inspect
+   a line in detail (e.g. --columns 768-781 --rows 408-422).
 
 It writes ``<output_root>/<empty folder>/camera N/dead_pixel_check.png`` with
 the profiles before and after the correction. Nothing is written in the raw
@@ -34,7 +37,8 @@ from xrayfb.config import load_config
 from xrayfb.corrections import subtract_dark
 from xrayfb.run_checks import format_report, verify_run
 
-MAX_LISTED = 20  # minima printed per profile
+MAX_LISTED = 60  # minima printed per profile
+EDGE_WIDTH = 16  # rows / columns reported at each image edge
 # "Before" thin and grey underneath, "after" in colour on top, so that any dip
 # left after the correction is visible.
 BEFORE_STYLE = {"color": "0.6", "lw": 0.5, "zorder": 1, "label": "before"}
@@ -53,6 +57,22 @@ def _fmt(minima: dict[int, float]) -> str:
     items = [f"{k} ({v:.3f})" for k, v in list(minima.items())[:MAX_LISTED]]
     more = len(minima) - MAX_LISTED
     return ", ".join(items) + (f", ... (+{more})" if more > 0 else "")
+
+
+def _span(r: range) -> str:
+    return f"{r.start}-{r.stop - 1}"
+
+
+def _levels(profile: np.ndarray, index: range) -> str:
+    return ", ".join(f"{i}: {profile[i]:.0f}" for i in index if 0 <= i < profile.size)
+
+
+def _window(text: str) -> range:
+    """'768-781' -> range(768, 782)."""
+    first, last = (int(v) for v in text.split("-"))
+    if last < first:
+        raise argparse.ArgumentTypeError(f"empty window {text!r}")
+    return range(first, last + 1)
 
 
 def _plot(path: Path, camera: int, raw, fixed, layout: dp.LineLayout) -> None:
@@ -91,7 +111,13 @@ def _plot(path: Path, camera: int, raw, fixed, layout: dp.LineLayout) -> None:
     plt.close(fig)
 
 
-def check_camera(cfg, settings: dp.DeadPixelSettings, camera: int) -> bool:
+def check_camera(
+    cfg,
+    settings: dp.DeadPixelSettings,
+    camera: int,
+    inspect_columns: list[range] = (),
+    inspect_rows: list[range] = (),
+) -> bool:
     dark = _mean(cfg, cfg.dark, camera)
     empty = subtract_dark(_mean(cfg, cfg.empty, camera), dark)
     start_line = cfg.acquisition.start_line
@@ -122,9 +148,23 @@ def check_camera(cfg, settings: dp.DeadPixelSettings, camera: int) -> bool:
     print(f"    columns, bottom part: {_fmt(after.columns_bottom)}")
     print(f"    rows:                 {_fmt(after.rows)}")
 
-    ex = layout.excluded_rows
-    levels = ", ".join(f"{r}: {np.median(empty[r]):.0f}" for r in (*ex, ex.stop))
-    print(f"  median level of excluded rows and first analysed row (counts): {levels}")
+    print(
+        f"  median level at the image edges (counts; excluded rows: {_span(layout.excluded_rows)}):"
+    )
+    rows = np.median(empty, axis=1)
+    cols = np.median(empty, axis=0)
+    print(f"    first rows:    {_levels(rows, range(EDGE_WIDTH))}")
+    print(f"    last rows:     {_levels(rows, range(rows.size - EDGE_WIDTH, rows.size))}")
+    print(f"    first columns: {_levels(cols, range(EDGE_WIDTH))}")
+    print(f"    last columns:  {_levels(cols, range(cols.size - EDGE_WIDTH, cols.size))}")
+
+    for window in inspect_columns:
+        for part, part_rows in (("top", layout.top_rows), ("bottom", layout.bottom_rows)):
+            if len(part_rows):
+                p = dp.column_profile(empty, part_rows)
+                print(f"  columns {_span(window)}, {part} part: {_levels(p, window)}")
+    for window in inspect_rows:
+        print(f"  rows {_span(window)}: {_levels(rows, window)}")
 
     out = (
         cfg.output_root
@@ -142,6 +182,22 @@ def check_camera(cfg, settings: dp.DeadPixelSettings, camera: int) -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("config", type=Path)
+    parser.add_argument(
+        "--columns",
+        type=_window,
+        nargs="*",
+        default=[],
+        metavar="FIRST-LAST",
+        help="column windows whose profile values are printed",
+    )
+    parser.add_argument(
+        "--rows",
+        type=_window,
+        nargs="*",
+        default=[],
+        metavar="FIRST-LAST",
+        help="row windows whose profile values are printed",
+    )
     args = parser.parse_args()
     cfg = load_config(args.config)
     if cfg.dead_pixels is None:
@@ -149,7 +205,10 @@ def main() -> None:
     settings = cfg.dead_pixels
     print(format_report(verify_run(cfg)))
     print()
-    results = {camera: check_camera(cfg, settings, camera) for camera in cfg.cameras}
+    results = {
+        camera: check_camera(cfg, settings, camera, args.columns, args.rows)
+        for camera in cfg.cameras
+    }
     failed = [c for c, ok in results.items() if not ok]
     print("All dead-pixel checks passed." if not failed else f"Checks failed for cameras {failed}.")
     sys.exit(1 if failed else 0)

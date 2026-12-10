@@ -282,11 +282,52 @@ def _example_cfg():
 def test_example_run_settings_are_read():
     s = dp.parse_dead_pixel_settings(_example_cfg(), EXAMPLE_RUN.parent, [1, 2, 3])
     assert s.excluded_rows == range(14)
-    assert s.seam_half_width == 1
+    assert s.seam_half_width == 0
     assert set(s.shifts) == {1, 2, 3}
     assert s.check.max_shift == 3
     # line_map is relative to the folder of the run YAML
     assert s.line_map.cameras[1].columns_full == (774, 775)
+
+
+def test_absent_lines_are_removed_from_the_map(line_map):
+    reduced = dp.without_absent_lines(line_map, {1: {"columns_bottom": [485, 695]}})
+    assert 485 not in reduced.cameras[1].columns_bottom
+    assert 695 not in reduced.cameras[1].columns_bottom
+    assert 485 in reduced.cameras[1].columns_top  # other kinds untouched
+    assert reduced.cameras[2] == line_map.cameras[2]
+    assert len(line_map.cameras[1].columns_bottom) == 23  # original untouched
+
+
+def test_absent_line_is_neither_checked_nor_interpolated(line_map):
+    # Camera 2, column 198 (top part) alive in this campaign and declared absent.
+    layout_all = _settings(line_map).layout(2, SHAPE, START_LINE)
+    img = _empty_bed_like()
+    dead = _kill(img, layout_all)
+    dead[14:414, 198] = img[14:414, 198]
+    reduced = dp.without_absent_lines(line_map, {2: {"columns_top": [198]}})
+    settings = _settings(reduced)
+    check = dp.check_kind(dead, settings, 2, START_LINE, "columns_top")
+    assert check.ok and "col 198" not in check.ratios
+    fixed = dp.correct_dead_lines(dead, settings.layout(2, SHAPE, START_LINE))
+    np.testing.assert_array_equal(fixed[14:414, 198], dead[14:414, 198])
+
+
+@pytest.mark.parametrize(
+    ("absent", "error"),
+    [
+        ({1: {"columns_bottom": [486]}}, ValueError),
+        ({1: {"columns_middle": [485]}}, KeyError),
+        ({4: {"columns_top": [44]}}, KeyError),
+    ],
+)
+def test_invalid_absent_lines_are_refused(line_map, absent, error):
+    with pytest.raises(error):
+        dp.without_absent_lines(line_map, absent)
+
+
+def test_absent_section_is_read():
+    s = dp.parse_dead_pixel_settings(_example_cfg(), EXAMPLE_RUN.parent, [1, 2, 3])
+    assert 695 not in s.line_map.cameras[1].columns_bottom
 
 
 def test_absolute_line_map_path_is_accepted(tmp_path):

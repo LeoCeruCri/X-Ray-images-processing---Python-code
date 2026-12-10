@@ -84,20 +84,28 @@ dead_pixels:
   # to the folder of this file (from configs/local/: '../detector/...').
   line_map: 'detector/dead_pixel_lines.yaml'
   # Shift (px) of the map lines in this campaign, per camera; positive = towards
-  # higher column (row) numbers. The lines move 1-2 px between campaigns. Set them
-  # from the output of scripts/check_dead_pixels.py; processing stops if they do
-  # not match the empty-bed image.
+  # higher column (row) numbers. Set them from the output of
+  # scripts/check_dead_pixels.py; processing stops if they do not match the
+  # empty-bed image. Small bed (empty bed 2026-07-27): top -1 in all cameras,
+  # bottom -2 (camera 1) and -1 (cameras 2, 3); columns_full not settled yet.
   shifts:
-    1: {columns_top: 0, columns_bottom: 0, columns_full: 0, seam_row: 0}
-    2: {columns_top: 0, columns_bottom: 0, columns_full: 0, seam_row: 0}
-    3: {columns_top: 0, columns_bottom: 0, columns_full: 0, seam_row: 0}
-  # Dead rows on each side of the seam centre. 3ct-tools corrects one row (0); in
-  # the small-bed data rows 414-416 are dead (1).
-  seam_half_width: 1
-  # Thresholds of the automatic checks. PROVISIONAL: to be fixed from the first
-  # output of scripts/check_dead_pixels.py on the empty bed.
+    1: {columns_top: -1, columns_bottom: -2, columns_full: 0, seam_row: 0}
+    2: {columns_top: -1, columns_bottom: -1, columns_full: 0, seam_row: 0}
+    3: {columns_top: -1, columns_bottom: -1, columns_full: 0, seam_row: 0}
+  # Map lines that are not dead in this campaign: detector columns as written
+  # in the map (before the shift), per camera and kind. They are neither
+  # checked nor interpolated. Small bed: camera 1 bottom 485, 695 and 1220
+  # show no dip (empty bed 2026-07-27); camera 2 top to be confirmed.
+  absent:
+    1: {columns_bottom: [485, 695, 1220]}
+  # Dead rows on each side of the seam centre. Small bed: only row 415 is dead
+  # (0 counts); rows 414 and 416 are normal, as in 3ct-tools (0).
+  seam_half_width: 0
+  # Thresholds of the automatic checks. Small bed: mapped lines at 0-0.66 of
+  # the interpolated value, healthy columns ~1; features of the empty column
+  # (not detector lines) dip up to ~16 %.
   check:
     max_shift: 3              # px searched on each side of the configured position
-    max_line_ratio: 0.5       # mapped line: I / I_interpolated must stay below this
+    max_line_ratio: 0.8       # mapped line: I / I_interpolated must stay below this
     residual_window: 9        # px (odd); running median for the local-minimum search
-    residual_tolerance: 0.02  # corrected profile may not dip more than 2 % below it
+    residual_tolerance: 0.2   # corrected profile may not dip more than 20 % below it
