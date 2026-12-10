@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import yaml
 
@@ -108,3 +110,19 @@ def test_bare_windows_drive_is_not_absolute():
 
     assert not PureWindowsPath("D:").is_absolute()
     assert PureWindowsPath("D:\\").is_absolute()
+
+
+EXAMPLE_RUN = Path(__file__).resolve().parents[1] / "configs" / "example_run.yaml"
+
+
+def test_dead_pixels_section_is_optional_and_read(tmp_path):
+    assert load_config(_write_config(tmp_path)).dead_pixels is None
+    example = yaml.safe_load(EXAMPLE_RUN.read_text(encoding="utf-8"))
+    section = example["dead_pixels"]
+    # The run YAML is written in tmp_path, so the relative map path must change.
+    section["line_map"] = str(EXAMPLE_RUN.parent / section["line_map"])
+    cfg = load_config(
+        _write_config(tmp_path, dead_pixels=section, excluded_rows=example["excluded_rows"])
+    )
+    assert cfg.dead_pixels.excluded_rows == range(14)
+    assert cfg.dead_pixels.line_map.seam_row == 763

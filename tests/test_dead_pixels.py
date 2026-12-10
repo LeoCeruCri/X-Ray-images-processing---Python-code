@@ -275,32 +275,42 @@ def test_steep_monotonic_edge_gives_no_minimum():
 # -------------------------------------------------------------------- config
 
 
-def test_example_run_settings_are_read(tmp_path):
-    cfg = yaml.safe_load(EXAMPLE_RUN.read_text(encoding="utf-8"))
-    run = tmp_path / "local" / "run.yaml"
-    run.parent.mkdir()
-    cfg["dead_pixels"]["line_map"] = str(MAP_PATH)  # absolute path also accepted
-    run.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-    s = dp.load_dead_pixel_settings(run)
+def _example_cfg():
+    return yaml.safe_load(EXAMPLE_RUN.read_text(encoding="utf-8"))
+
+
+def test_example_run_settings_are_read():
+    s = dp.parse_dead_pixel_settings(_example_cfg(), EXAMPLE_RUN.parent, [1, 2, 3])
     assert s.excluded_rows == range(14)
     assert s.seam_half_width == 1
     assert set(s.shifts) == {1, 2, 3}
     assert s.check.max_shift == 3
-
-
-def test_line_map_path_is_relative_to_the_run_yaml():
-    s = dp.load_dead_pixel_settings(EXAMPLE_RUN)
+    # line_map is relative to the folder of the run YAML
     assert s.line_map.cameras[1].columns_full == (774, 775)
 
 
-def test_missing_camera_shifts_are_an_error(tmp_path):
-    cfg = yaml.safe_load(EXAMPLE_RUN.read_text(encoding="utf-8"))
+def test_absolute_line_map_path_is_accepted(tmp_path):
+    cfg = _example_cfg()
     cfg["dead_pixels"]["line_map"] = str(MAP_PATH)
+    s = dp.parse_dead_pixel_settings(cfg, tmp_path, [1, 2, 3])
+    assert s.line_map.seam_row == 763
+
+
+def test_section_is_optional():
+    cfg = _example_cfg()
+    del cfg["dead_pixels"]
+    assert dp.parse_dead_pixel_settings(cfg, EXAMPLE_RUN.parent, [1, 2, 3]) is None
+
+
+def test_missing_camera_shifts_or_excluded_rows_are_errors():
+    cfg = _example_cfg()
     del cfg["dead_pixels"]["shifts"][3]
-    run = tmp_path / "run.yaml"
-    run.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     with pytest.raises(KeyError, match="camera 3"):
-        dp.load_dead_pixel_settings(run)
+        dp.parse_dead_pixel_settings(cfg, EXAMPLE_RUN.parent, [1, 2, 3])
+    cfg = _example_cfg()
+    del cfg["excluded_rows"]
+    with pytest.raises(KeyError, match="excluded_rows"):
+        dp.parse_dead_pixel_settings(cfg, EXAMPLE_RUN.parent, [1, 2, 3])
 
 
 @pytest.mark.parametrize(

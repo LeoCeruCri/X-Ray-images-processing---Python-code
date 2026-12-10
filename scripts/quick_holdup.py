@@ -66,7 +66,9 @@ def main() -> None:
     parser.add_argument("config", type=Path)
     args = parser.parse_args()
     cfg = load_config(args.config)
-    dp_settings = dp.load_dead_pixel_settings(args.config)
+    if cfg.dead_pixels is None:
+        raise ValueError(f"{args.config}: the dead_pixels and excluded_rows sections are missing")
+    dp_settings = cfg.dead_pixels
     reports = verify_run(cfg)
     print(format_report(reports))
     require_explicit_stop_if_incomplete(cfg, reports)

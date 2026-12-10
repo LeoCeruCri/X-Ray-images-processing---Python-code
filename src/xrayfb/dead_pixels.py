@@ -193,22 +193,30 @@ class DeadPixelSettings:
         )
 
 
-def load_dead_pixel_settings(config_path: Path) -> DeadPixelSettings:
-    """Read the ``dead_pixels`` and ``excluded_rows`` sections of a run YAML.
+def parse_dead_pixel_settings(
+    cfg: Mapping, config_dir: Path, cameras: Iterable[int]
+) -> DeadPixelSettings | None:
+    """Build the settings from the ``dead_pixels`` and ``excluded_rows`` sections.
 
-    ``dead_pixels.line_map`` is resolved relative to the folder of the run
-    YAML. Every camera listed in ``cameras`` needs its shifts.
+    Called by ``xrayfb.config.load_config`` with the parsed run YAML. Returns
+    None when the YAML has no ``dead_pixels`` section (only the scripts that
+    correct dead pixels need it); ``excluded_rows`` is then required.
+
+    ``dead_pixels.line_map`` is resolved relative to ``config_dir`` (the folder
+    of the run YAML), so it does not depend on the working directory; an
+    absolute path is also accepted. Every camera in ``cameras`` needs shifts.
     """
-    config_path = Path(config_path)
-    with open(config_path, encoding="utf-8") as fh:
-        cfg = yaml.safe_load(fh)
-    dp = cfg["dead_pixels"]
-    line_map = load_line_map(config_path.parent / dp["line_map"])
+    dp = cfg.get("dead_pixels")
+    if dp is None:
+        return None
+    if "excluded_rows" not in cfg:
+        raise KeyError("A run YAML with dead_pixels also needs excluded_rows")
+    line_map = load_line_map(Path(config_dir) / dp["line_map"])
 
     shifts = {
         int(cam): LineShifts(**{k: int(v) for k, v in s.items()}) for cam, s in dp["shifts"].items()
     }
-    for cam in cfg["cameras"]:
+    for cam in cameras:
         if cam not in shifts:
             raise KeyError(f"dead_pixels.shifts has no entry for camera {cam}")
         if cam not in line_map.cameras:

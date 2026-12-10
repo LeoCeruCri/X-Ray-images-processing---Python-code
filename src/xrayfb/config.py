@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 
+from xrayfb.dead_pixels import DeadPixelSettings, parse_dead_pixel_settings
 from xrayfb.settings import ExpectedAcquisition
 
 
@@ -71,6 +72,9 @@ class RunConfig:
     # None when the YAML has no ``artifacts`` section (only the artefact
     # script needs it).
     artifacts: ArtifactConfig | None = None
+    # None when the YAML has no ``dead_pixels`` section (only the scripts that
+    # correct dead pixels need it); see xrayfb.dead_pixels.
+    dead_pixels: DeadPixelSettings | None = None
 
 
 def _load_artifacts(section: dict | None, first_valid_frame: int) -> ArtifactConfig | None:
@@ -165,5 +169,6 @@ def load_config(path: Path) -> RunConfig:
         first_valid_frame=first_valid_frame,
         block_size=block_size,
         artifacts=_load_artifacts(cfg.get("artifacts"), first_valid_frame),
+        dead_pixels=parse_dead_pixel_settings(cfg, Path(path).parent, cfg["cameras"]),
         acquisition=acquisition,
     )

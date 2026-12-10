@@ -144,7 +144,9 @@ def main() -> None:
     parser.add_argument("config", type=Path)
     args = parser.parse_args()
     cfg = load_config(args.config)
-    settings = dp.load_dead_pixel_settings(args.config)
+    if cfg.dead_pixels is None:
+        raise ValueError(f"{args.config}: the dead_pixels and excluded_rows sections are missing")
+    settings = cfg.dead_pixels
     print(format_report(verify_run(cfg)))
     print()
     results = {camera: check_camera(cfg, settings, camera) for camera in cfg.cameras}
