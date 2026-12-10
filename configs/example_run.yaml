@@ -73,10 +73,13 @@ artifacts:
   lag_window_frames: 1350
   max_lag_frames: 45
 
-# Rows at the top of the image without signal (stop exclusive). In the small-bed
-# data rows 0-12 are black and row 13 is attenuated in every frame. They are not
-# interpolated: they are left out of the analysis (NaN in derived images).
-excluded_rows: {start: 0, stop: 14}
+# Image edges with very low intensity, without useful information (stop
+# exclusive), in the raw orientation. Small bed: the first 13 columns (vertical
+# bands) and the attenuated 14th; row 0 reads 0 counts. They are neither
+# interpolated nor analysed (NaN in derived images); the raw data are untouched.
+excluded:
+  rows: {start: 0, stop: 1}
+  columns: {start: 0, stop: 14}
 
 # Dead pixel lines at the detector module seams (xrayfb.dead_pixels).
 dead_pixels:
@@ -87,7 +90,7 @@ dead_pixels:
   # higher column (row) numbers. Set them from the output of
   # scripts/check_dead_pixels.py; processing stops if they do not match the
   # empty-bed image. Small bed (empty bed 2026-07-27): top -1 in all cameras,
-  # bottom -2 (camera 1) and -1 (cameras 2, 3); columns_full not settled yet.
+  # bottom -2 (camera 1) and -1 (cameras 2, 3); full-height column 775 (0).
   shifts:
     1: {columns_top: -1, columns_bottom: -2, columns_full: 0, seam_row: 0}
     2: {columns_top: -1, columns_bottom: -1, columns_full: 0, seam_row: 0}
@@ -95,15 +98,18 @@ dead_pixels:
   # Map lines that are not dead in this campaign: detector columns as written
   # in the map (before the shift), per camera and kind. They are neither
   # checked nor interpolated. Small bed: camera 1 bottom 485, 695 and 1220
-  # show no dip (empty bed 2026-07-27); camera 2 top to be confirmed.
+  # show no dip (empty bed 2026-07-27); of the double column 774-775 only 775
+  # is a line; camera 2 top to be confirmed.
   absent:
-    1: {columns_bottom: [485, 695, 1220]}
-  # Dead rows on each side of the seam centre. Small bed: only row 415 is dead
-  # (0 counts); rows 414 and 416 are normal, as in 3ct-tools (0).
+    1: {columns_bottom: [485, 695, 1220], columns_full: [774]}
+    2: {columns_full: [774]}
+    3: {columns_full: [774]}
+  # Dead rows on each side of the seam centre. Small bed: one row, 415 (0), as
+  # in 3ct-tools.
   seam_half_width: 0
-  # Thresholds of the automatic checks. Small bed: mapped lines at 0-0.66 of
-  # the interpolated value, healthy columns ~1; features of the empty column
-  # (not detector lines) dip up to ~16 %.
+  # Thresholds of the automatic checks. The seam columns are not fully dead but
+  # much darker than their neighbours (small bed: 0-0.66 of the interpolated
+  # value; healthy columns ~1); features of the empty column dip up to ~16 %.
   check:
     max_shift: 3              # px searched on each side of the configured position
     max_line_ratio: 0.8       # mapped line: I / I_interpolated must stay below this

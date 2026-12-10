@@ -5,8 +5,8 @@ Usage (from the repository root, with the environment active):
     python scripts/quick_holdup.py configs/local/my_run.yaml
 
 Writes ``<output_root>/<measurement>/camera N/mean_holdup.tif`` and a PNG
-overview per camera. Dead pixel lines are interpolated and the excluded top
-rows set to NaN; the holdup uses the two-point method
+overview per camera. Dead pixel lines are interpolated and the excluded image
+edges set to NaN; the holdup uses the two-point method
 without scatter or beam-hardening correction.
 """
 
@@ -58,7 +58,7 @@ def process_camera(cfg, dp_settings: dp.DeadPixelSettings, camera: int) -> np.nd
     # Clip at 1 count so that the logarithm is defined; flagged pixels are rare
     # and appear as outliers in the figure.
     holdup = two_point_holdup(np.maximum(meas, 1), np.maximum(empty, 1), np.maximum(packed, 1))
-    return dp.mask_excluded_rows(holdup, layout)
+    return dp.mask_excluded(holdup, layout)
 
 
 def main() -> None:
@@ -67,7 +67,7 @@ def main() -> None:
     args = parser.parse_args()
     cfg = load_config(args.config)
     if cfg.dead_pixels is None:
-        raise ValueError(f"{args.config}: the dead_pixels and excluded_rows sections are missing")
+        raise ValueError(f"{args.config}: the dead_pixels and excluded sections are missing")
     dp_settings = cfg.dead_pixels
     reports = verify_run(cfg)
     print(format_report(reports))

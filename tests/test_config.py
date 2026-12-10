@@ -121,8 +121,6 @@ def test_dead_pixels_section_is_optional_and_read(tmp_path):
     section = example["dead_pixels"]
     # The run YAML is written in tmp_path, so the relative map path must change.
     section["line_map"] = str(EXAMPLE_RUN.parent / section["line_map"])
-    cfg = load_config(
-        _write_config(tmp_path, dead_pixels=section, excluded_rows=example["excluded_rows"])
-    )
-    assert cfg.dead_pixels.excluded_rows == range(14)
+    cfg = load_config(_write_config(tmp_path, dead_pixels=section, excluded=example["excluded"]))
+    assert cfg.dead_pixels.excluded_columns == range(14)
     assert cfg.dead_pixels.line_map.seam_row == 763

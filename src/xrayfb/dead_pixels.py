@@ -20,8 +20,8 @@ The line map comes from RikVolger/3ct-tools (MIT, see
 Differences from ``3ct-tools.preprocess.dead_pixels``: lines wider than one
 pixel are interpolated linearly (3ct-tools gives both pixels of the double
 column the same mean), values are not rounded (images are float32), the seam
-may be several rows wide, and the rows at the top of the image are excluded
-instead of copied from the next row.
+may be several rows wide, and the image edges without useful signal are
+excluded instead of copied from the next row.
 
 The lines shift by 1-2 px between campaigns. The shifts are set in the run
 YAML and checked against the empty-bed mean image
@@ -30,9 +30,9 @@ YAML and checked against the empty-bed mean image
 Orientation: everything works in the raw orientation (rows = VROI =
 horizontal position, columns = bed height), as decided on 2026-12-09.
 
-The rows at the top of the image that carry no signal (``excluded_rows``) are
-neither interpolated nor analysed: ``mask_excluded_rows`` sets them to NaN in
-derived quantities. Raw data are never modified; every function returns a new
+The image edges with very low intensity (``excluded``: the first rows and the
+first columns of the raw image) are neither interpolated nor analysed:
+``mask_excluded`` sets them to NaN in derived quantities. Raw data are never modified; every function returns a new
 array.
 """
 
@@ -201,6 +201,7 @@ class DeadPixelSettings:
     shifts: Mapping[int, LineShifts]
     seam_half_width: int
     excluded_rows: range
+    excluded_columns: range
     check: CheckSettings
 
     def layout(
@@ -219,17 +220,18 @@ class DeadPixelSettings:
             self.shifts[camera] if shifts is None else shifts,
             self.seam_half_width,
             self.excluded_rows,
+            self.excluded_columns,
         )
 
 
 def parse_dead_pixel_settings(
     cfg: Mapping, config_dir: Path, cameras: Iterable[int]
 ) -> DeadPixelSettings | None:
-    """Build the settings from the ``dead_pixels`` and ``excluded_rows`` sections.
+    """Build the settings from the ``dead_pixels`` and ``excluded`` sections.
 
     Called by ``xrayfb.config.load_config`` with the parsed run YAML. Returns
     None when the YAML has no ``dead_pixels`` section (only the scripts that
-    correct dead pixels need it); ``excluded_rows`` is then required.
+    correct dead pixels need it); ``excluded`` is then required.
 
     ``dead_pixels.line_map`` is resolved relative to ``config_dir`` (the folder
     of the run YAML), so it does not depend on the working directory; an
@@ -238,8 +240,8 @@ def parse_dead_pixel_settings(
     dp = cfg.get("dead_pixels")
     if dp is None:
         return None
-    if "excluded_rows" not in cfg:
-        raise KeyError("A run YAML with dead_pixels also needs excluded_rows")
+    if "excluded" not in cfg:
+        raise KeyError("A run YAML with dead_pixels also needs excluded")
     # Lines of the published map that are not dead in this campaign.
     absent = {int(cam): kinds for cam, kinds in (dp.get("absent") or {}).items()}
     line_map = without_absent_lines(load_line_map(Path(config_dir) / dp["line_map"]), absent)
@@ -257,16 +259,19 @@ def parse_dead_pixel_settings(
     if seam_half_width < 0:
         raise ValueError("seam_half_width must be >= 0")
 
-    ex = cfg["excluded_rows"]
-    excluded_rows = range(int(ex["start"]), int(ex["stop"]))
-    if excluded_rows.start != 0:
-        raise ValueError("excluded_rows must start at row 0 (rows at the top of the image)")
+    excluded = {}
+    for axis in ("rows", "columns"):
+        ex = cfg["excluded"][axis]
+        excluded[axis] = range(int(ex["start"]), int(ex["stop"]))
+        if excluded[axis].start != 0:
+            raise ValueError(f"excluded {axis} must start at 0 (edge of the raw image)")
 
     return DeadPixelSettings(
         line_map=line_map,
         shifts=shifts,
         seam_half_width=seam_half_width,
-        excluded_rows=excluded_rows,
+        excluded_rows=excluded["rows"],
+        excluded_columns=excluded["columns"],
         check=CheckSettings(**dp["check"]),
     )
 
@@ -298,7 +303,8 @@ class LineLayout:
 
     Attributes:
         shape: Image shape (rows, cols).
-        excluded_rows: Rows at the top that are neither interpolated nor analysed.
+        excluded_rows, excluded_columns: First rows and columns of the image,
+            neither interpolated nor analysed.
         top_rows, bottom_rows: Analysed rows above and below the seam band.
         seam_rows: Image rows of the seam band (empty if the seam lies outside
             the analysed rows).
@@ -311,11 +317,16 @@ class LineLayout:
 
     shape: tuple[int, int]
     excluded_rows: range
+    excluded_columns: range
     top_rows: range
     bottom_rows: range
     seam_rows: range
     lines: Mapping[str, tuple[tuple[int, ...], ...]]
     segments: tuple[LineSegment, ...] = field(repr=False)
+
+    @property
+    def analysed_columns(self) -> range:
+        return range(self.excluded_columns.stop, self.shape[1])
 
     def rows_of(self, kind: str) -> range | tuple[range, range]:
         """Rows in which the lines of ``kind`` are dead (excluding the seam band)."""
@@ -345,6 +356,7 @@ def build_layout(
     shifts: LineShifts,
     seam_half_width: int,
     excluded_rows: range,
+    excluded_columns: range = range(0),
 ) -> LineLayout:
     """Place the dead lines of ``camera`` in an image of ``image_shape``.
 
@@ -358,7 +370,9 @@ def build_layout(
         raise ValueError(f"Image has {n_cols} columns, detector map {line_map.detector_columns}")
     first_analysed = excluded_rows.stop
     if first_analysed >= n_rows:
-        raise ValueError("excluded_rows covers the whole image")
+        raise ValueError("excluded rows cover the whole image")
+    if excluded_columns.stop >= n_cols:
+        raise ValueError("excluded columns cover the whole image")
 
     # Seam band in image rows.
     centre = line_map.seam_row - first_detector_row(start_line, line_map.readout_row_offset)
@@ -395,7 +409,7 @@ def build_layout(
     }
     for kind, runs in lines.items():
         for run in runs:
-            if run[0] - 1 < 0 or run[-1] + 1 >= n_cols:
+            if run[0] - 1 < excluded_columns.stop or run[-1] + 1 >= n_cols:
                 raise ValueError(f"{kind} line {run} has no neighbour inside the image")
 
     segments: list[LineSegment] = []
@@ -417,13 +431,14 @@ def build_layout(
                 axis=0,
                 first=seam_rows.start,
                 last=seam_rows.stop - 1,
-                span=range(n_cols),
+                span=range(excluded_columns.stop, n_cols),
                 label=f"seam rows {seam_rows.start}-{seam_rows.stop - 1}",
             )
         )
     return LineLayout(
         shape=(n_rows, n_cols),
         excluded_rows=excluded_rows,
+        excluded_columns=excluded_columns,
         top_rows=top_rows,
         bottom_rows=bottom_rows,
         seam_rows=seam_rows,
@@ -467,14 +482,15 @@ def correct_dead_lines(image: np.ndarray, layout: LineLayout) -> np.ndarray:
 
 
 def analysis_mask(layout: LineLayout) -> np.ndarray:
-    """Boolean image, False in the excluded rows."""
+    """Boolean image, False in the excluded rows and columns."""
     mask = np.ones(layout.shape, dtype=bool)
-    mask[slice(layout.excluded_rows.start, layout.excluded_rows.stop), :] = False
+    mask[: layout.excluded_rows.stop, :] = False
+    mask[:, : layout.excluded_columns.stop] = False
     return mask
 
 
-def mask_excluded_rows(image: np.ndarray, layout: LineLayout) -> np.ndarray:
-    """Copy of a derived image (e.g. holdup) with NaN in the excluded rows."""
+def mask_excluded(image: np.ndarray, layout: LineLayout) -> np.ndarray:
+    """Copy of a derived image (e.g. holdup) with NaN in the excluded rows and columns."""
     out = np.array(image, dtype=np.result_type(image.dtype, np.float32), copy=True)
     out[..., ~analysis_mask(layout)] = np.nan
     return out
@@ -487,19 +503,23 @@ class DeadPixelMapError(ValueError):
     """The dead-line map does not fit the image."""
 
 
-def column_profile(image: np.ndarray, rows: range | Iterable[range]) -> np.ndarray:
-    """Median over ``rows`` of each column of a 2D image."""
+def column_profile(
+    image: np.ndarray, rows: range | Iterable[range], excluded_columns: range = range(0)
+) -> np.ndarray:
+    """Median over ``rows`` of each column of a 2D image; NaN in ``excluded_columns``."""
     rows = [rows] if isinstance(rows, range) else list(rows)
     index = np.concatenate([np.arange(r.start, r.stop) for r in rows])
     if index.size == 0:
         raise ValueError("No rows for the column profile")
-    return np.median(image[index, :], axis=0)
+    profile = np.median(image[index, :], axis=0).astype(np.float64)
+    profile[: excluded_columns.stop] = np.nan
+    return profile
 
 
 def row_profile(image: np.ndarray, layout: LineLayout) -> np.ndarray:
-    """Median over all columns of each row; NaN in the excluded rows."""
-    profile = np.median(image, axis=1).astype(np.float64)
-    profile[slice(layout.excluded_rows.start, layout.excluded_rows.stop)] = np.nan
+    """Median over the analysed columns of each row; NaN in the excluded rows."""
+    profile = np.median(image[:, layout.excluded_columns.stop :], axis=1).astype(np.float64)
+    profile[: layout.excluded_rows.stop] = np.nan
     return profile
 
 
@@ -550,7 +570,7 @@ def _kind_ratios(image: np.ndarray, layout: LineLayout, kind: str) -> dict[str, 
     parts = [p for p in ([rows] if isinstance(rows, range) else rows) if len(p)]
     if not parts:
         return {}
-    profile = column_profile(image, parts)
+    profile = column_profile(image, parts, layout.excluded_columns)
     return {
         f"col {run[0]}" + (f"-{run[-1]}" if len(run) > 1 else ""): line_ratio(
             profile, run[0], run[-1]
@@ -650,7 +670,7 @@ def verify_line_positions(
 def local_minima(profile: np.ndarray, window: int, tolerance: float) -> dict[int, float]:
     """Positions where ``profile`` dips more than ``tolerance`` below its running median.
 
-    Returns position -> profile / running median. NaN entries (excluded rows)
+    Returns position -> profile / running median. NaN entries (excluded edges)
     are ignored, and so are the ``window // 2`` positions at each end, where
     the running median is one-sided.
     """
@@ -662,7 +682,7 @@ def local_minima(profile: np.ndarray, window: int, tolerance: float) -> dict[int
     half = window // 2
     usable = valid.copy()
     usable[:half] = usable[-half:] = False
-    # Stay away from the excluded rows as well: their zeros bias the median.
+    # Stay away from the excluded edges as well: their low values bias the median.
     invalid_idx = np.flatnonzero(~valid)
     for i in invalid_idx:
         usable[max(i - half, 0) : i + half + 1] = False
@@ -691,10 +711,12 @@ def residual_minima(image: np.ndarray, layout: LineLayout, check: CheckSettings)
     """
     w, tol = check.residual_window, check.residual_tolerance
     top = (
-        local_minima(column_profile(image, layout.top_rows), w, tol) if len(layout.top_rows) else {}
+        local_minima(column_profile(image, layout.top_rows, layout.excluded_columns), w, tol)
+        if len(layout.top_rows)
+        else {}
     )
     bottom = (
-        local_minima(column_profile(image, layout.bottom_rows), w, tol)
+        local_minima(column_profile(image, layout.bottom_rows, layout.excluded_columns), w, tol)
         if len(layout.bottom_rows)
         else {}
     )

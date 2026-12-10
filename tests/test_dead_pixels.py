@@ -1,8 +1,9 @@
 """Synthetic tests of the dead-line correction (xrayfb.dead_pixels).
 
 The synthetic images use the real map (configs/detector/dead_pixel_lines.yaml)
-and the small-bed geometry: VROI 360-1150, 790 x 1548 px, seam at image rows
-414-416, black rows 0-12 and an attenuated row 13.
+and the small-bed geometry: VROI 360-1150, 790 x 1548 px, seam at image row
+415 (tests also use a 3-row seam), row 0 at zero, very dark columns 0-12 and
+an attenuated column 13.
 """
 
 from pathlib import Path
@@ -19,7 +20,9 @@ EXAMPLE_RUN = REPO / "configs" / "example_run.yaml"
 
 START_LINE, STOP_LINE = 360, 1150
 SHAPE = (STOP_LINE - START_LINE, 1548)
-EXCLUDED = range(14)
+EXCLUDED = range(14)  # rows, in the tests of seam placement
+EXCLUDED_ROWS = range(1)
+EXCLUDED_COLUMNS = range(14)
 SEAM_HALF_WIDTH = 1
 CHECK = dp.CheckSettings(
     max_shift=3, max_line_ratio=0.5, residual_window=9, residual_tolerance=0.02
@@ -38,7 +41,8 @@ def _settings(line_map, shifts=None):
         line_map=line_map,
         shifts=shifts,
         seam_half_width=SEAM_HALF_WIDTH,
-        excluded_rows=EXCLUDED,
+        excluded_rows=EXCLUDED_ROWS,
+        excluded_columns=EXCLUDED_COLUMNS,
         check=CHECK,
     )
 
@@ -52,15 +56,16 @@ def _empty_bed_like(shape=SHAPE):
 
 
 def _kill(image, layout):
-    """Make the lines of ``layout`` dead and blacken the excluded rows, as in the raw data."""
+    """Make the lines of ``layout`` dark and the excluded edges dark, as in the raw data."""
     out = image.copy()
     for seg in layout.segments:
         if seg.axis == 1:
             out[seg.span.start : seg.span.stop, seg.first : seg.last + 1] *= DEAD_FRACTION
         else:
             out[seg.first : seg.last + 1, :] *= DEAD_FRACTION
-    out[0:13, :] = 0.0
-    out[13, :] *= 0.5
+    out[0, :] = 0.0
+    out[:, 0:13] *= 0.02
+    out[:, 13] *= 0.5
     return out
 
 
@@ -83,12 +88,28 @@ def test_map_matches_3ct_tools_table(line_map):
     )
 
 
-def test_seam_lands_on_rows_414_to_416(line_map):
-    layout = _settings(line_map).layout(1, SHAPE, START_LINE)
+def test_seam_lands_on_row_415(line_map):
+    settings = dp.DeadPixelSettings(
+        line_map=line_map,
+        shifts={1: dp.LineShifts()},
+        seam_half_width=0,
+        excluded_rows=EXCLUDED_ROWS,
+        excluded_columns=EXCLUDED_COLUMNS,
+        check=CHECK,
+    )
+    layout = settings.layout(1, SHAPE, START_LINE)
     assert dp.first_detector_row(START_LINE, 12) == 348
+    assert layout.seam_rows == range(415, 416)
+    assert layout.top_rows == range(1, 415)
+    assert layout.bottom_rows == range(416, 790)
+    # The seam is interpolated in the analysed columns only.
+    seam = [seg for seg in layout.segments if seg.axis == 0]
+    assert seam[0].span == range(14, 1548)
+
+
+def test_three_row_seam(line_map):
+    layout = _settings(line_map).layout(1, SHAPE, START_LINE)
     assert layout.seam_rows == range(414, 417)
-    assert layout.top_rows == range(14, 414)
-    assert layout.bottom_rows == range(417, 790)
 
 
 def test_unverified_vroi_offset_is_refused():
@@ -181,15 +202,18 @@ def test_correcting_the_mean_equals_the_mean_of_corrected_frames(line_map):
     )
 
 
-def test_excluded_rows_are_neither_interpolated_nor_analysed(line_map):
+def test_excluded_edges_are_neither_interpolated_nor_analysed(line_map):
     layout = _settings(line_map).layout(1, SHAPE, START_LINE)
     img = _kill(_empty_bed_like(), layout)
     fixed = dp.correct_dead_lines(img, layout)
-    np.testing.assert_array_equal(
-        fixed[EXCLUDED.start : EXCLUDED.stop], img[EXCLUDED.start : EXCLUDED.stop]
-    )
-    masked = dp.mask_excluded_rows(fixed, layout)
-    assert np.isnan(masked[:14]).all() and np.isfinite(masked[14:]).all()
+    np.testing.assert_array_equal(fixed[:1], img[:1])
+    np.testing.assert_array_equal(fixed[:, :14], img[:, :14])
+    masked = dp.mask_excluded(fixed, layout)
+    assert np.isnan(masked[0]).all() and np.isnan(masked[:, :14]).all()
+    assert np.isfinite(masked[1:, 14:]).all()
+    # The dark columns do not enter the row profile, nor the column profiles.
+    assert np.isnan(dp.column_profile(fixed, layout.top_rows, layout.excluded_columns)[:14]).all()
+    assert dp.row_profile(fixed, layout)[400] == pytest.approx(np.median(fixed[400, 14:]))
 
 
 # -------------------------------------------------------------------- checks
@@ -281,12 +305,14 @@ def _example_cfg():
 
 def test_example_run_settings_are_read():
     s = dp.parse_dead_pixel_settings(_example_cfg(), EXAMPLE_RUN.parent, [1, 2, 3])
-    assert s.excluded_rows == range(14)
+    assert s.excluded_rows == range(1)
+    assert s.excluded_columns == range(14)
+    assert s.line_map.cameras[1].columns_full == (775,)
     assert s.seam_half_width == 0
     assert set(s.shifts) == {1, 2, 3}
     assert s.check.max_shift == 3
     # line_map is relative to the folder of the run YAML
-    assert s.line_map.cameras[1].columns_full == (774, 775)
+    assert s.line_map.seam_row == 763
 
 
 def test_absent_lines_are_removed_from_the_map(line_map):
@@ -343,14 +369,14 @@ def test_section_is_optional():
     assert dp.parse_dead_pixel_settings(cfg, EXAMPLE_RUN.parent, [1, 2, 3]) is None
 
 
-def test_missing_camera_shifts_or_excluded_rows_are_errors():
+def test_missing_camera_shifts_or_excluded_edges_are_errors():
     cfg = _example_cfg()
     del cfg["dead_pixels"]["shifts"][3]
     with pytest.raises(KeyError, match="camera 3"):
         dp.parse_dead_pixel_settings(cfg, EXAMPLE_RUN.parent, [1, 2, 3])
     cfg = _example_cfg()
-    del cfg["excluded_rows"]
-    with pytest.raises(KeyError, match="excluded_rows"):
+    del cfg["excluded"]
+    with pytest.raises(KeyError, match="excluded"):
         dp.parse_dead_pixel_settings(cfg, EXAMPLE_RUN.parent, [1, 2, 3])
 
 

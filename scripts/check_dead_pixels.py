@@ -17,8 +17,18 @@ For each camera it uses the time-averaged, dark-corrected empty bed
 5. with --rows / --columns, the profile values in chosen windows, to inspect
    a line in detail (e.g. --columns 768-781 --rows 408-422).
 
-It writes ``<output_root>/<empty folder>/camera N/dead_pixel_check.png`` with
-the profiles before and after the correction. Nothing is written in the raw
+It writes in ``<output_root>/<empty folder>/camera N/``:
+
+- ``dead_pixel_check.png``: profiles before and after the correction;
+- ``empty_corrected.png``: the corrected empty-bed mean, one image pixel per
+  PNG pixel, raw orientation (rows = horizontal position, columns = bed
+  height), contrast stretched between the 1st and 99th percentiles;
+- ``empty_lines_before.png`` / ``empty_lines_after.png``: the empty-bed mean
+  divided by its 9 x 9 running median, grey scale from 0.85 to 1.15. Smooth
+  intensity becomes uniform grey and 1-2 px lines stand out (dark = lower
+  than the surroundings); edges of real structures also show.
+
+Excluded rows and columns are drawn in dark red. Nothing is written in the raw
 data. Exit status 1 if any check fails.
 """
 
@@ -30,6 +40,8 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib import colors
+from scipy import ndimage
 
 from xrayfb import dead_pixels as dp
 from xrayfb import io
@@ -38,6 +50,10 @@ from xrayfb.corrections import subtract_dark
 from xrayfb.run_checks import format_report, verify_run
 
 MAX_LISTED = 60  # minima printed per profile
+STRETCH_PERCENTILES = (1, 99)  # contrast of empty_corrected.png
+DETAIL_WINDOW = 9  # px, running median of the line-enhanced images
+DETAIL_RANGE = (0.85, 1.15)  # grey scale of the line-enhanced images
+EXCLUDED_COLOUR = "darkred"
 EDGE_WIDTH = 16  # rows / columns reported at each image edge
 # "Before" thin and grey underneath, "after" in colour on top, so that any dip
 # left after the correction is visible.
@@ -84,8 +100,8 @@ def _plot(path: Path, camera: int, raw, fixed, layout: dp.LineLayout) -> None:
         if not len(rows):
             ax.set_visible(False)
             continue
-        ax.plot(dp.column_profile(raw, rows), **BEFORE_STYLE)
-        ax.plot(dp.column_profile(fixed, rows), **AFTER_STYLE)
+        ax.plot(dp.column_profile(raw, rows, layout.excluded_columns), **BEFORE_STYLE)
+        ax.plot(dp.column_profile(fixed, rows, layout.excluded_columns), **AFTER_STYLE)
         for c in sorted(dp.mapped_columns(layout, part)):
             ax.axvline(c, color="tab:red", lw=0.3, alpha=0.3, zorder=0)
         ax.set(
@@ -109,6 +125,43 @@ def _plot(path: Path, camera: int, raw, fixed, layout: dp.LineLayout) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+
+def _grey_with_excluded() -> colors.Colormap:
+    cmap = plt.get_cmap("gray").copy()
+    cmap.set_bad(EXCLUDED_COLOUR)
+    return cmap
+
+
+def line_detail(image: np.ndarray, layout: dp.LineLayout) -> np.ndarray:
+    """Image divided by its running median (DETAIL_WINDOW px); NaN in excluded edges.
+
+    The excluded edges are filled with the median of the analysed area before
+    filtering so that their low values do not darken the neighbouring pixels.
+    """
+    valid = dp.analysis_mask(layout)
+    filled = np.where(valid, image, np.median(image[valid]))
+    baseline = ndimage.median_filter(filled, size=DETAIL_WINDOW, mode="nearest")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        detail = filled / baseline
+    return np.where(valid, detail, np.nan)
+
+
+def _save_images(folder: Path, raw: np.ndarray, fixed: np.ndarray, layout: dp.LineLayout) -> None:
+    """Corrected empty bed and line-enhanced views, one image pixel per PNG pixel."""
+    cmap = _grey_with_excluded()
+    shown = np.ma.masked_invalid(dp.mask_excluded(fixed, layout))
+    lo, hi = np.percentile(shown.compressed(), STRETCH_PERCENTILES)
+    plt.imsave(folder / "empty_corrected.png", shown, cmap=cmap, vmin=lo, vmax=hi)
+    for name, img in (("before", raw), ("after", fixed)):
+        detail = np.ma.masked_invalid(line_detail(img, layout))
+        plt.imsave(
+            folder / f"empty_lines_{name}.png",
+            detail,
+            cmap=cmap,
+            vmin=DETAIL_RANGE[0],
+            vmax=DETAIL_RANGE[1],
+        )
 
 
 def check_camera(
@@ -149,7 +202,8 @@ def check_camera(
     print(f"    rows:                 {_fmt(after.rows)}")
 
     print(
-        f"  median level at the image edges (counts; excluded rows: {_span(layout.excluded_rows)}):"
+        "  median level at the image edges (counts; excluded rows "
+        f"{_span(layout.excluded_rows)}, columns {_span(layout.excluded_columns)}):"
     )
     rows = np.median(empty, axis=1)
     cols = np.median(empty, axis=0)
@@ -166,16 +220,12 @@ def check_camera(
     for window in inspect_rows:
         print(f"  rows {_span(window)}: {_levels(rows, window)}")
 
-    out = (
-        cfg.output_root
-        / cfg.empty.relative_to(cfg.raw_root)
-        / f"camera {camera}"
-        / "dead_pixel_check.png"
-    )
-    if out.resolve().is_relative_to(cfg.raw_root.resolve()):
-        raise PermissionError(f"Refusing to write inside the raw-data folder: {out}")
-    _plot(out, camera, empty, fixed, layout)
-    print(f"  figure: {out}\n")
+    folder = cfg.output_root / cfg.empty.relative_to(cfg.raw_root) / f"camera {camera}"
+    if folder.resolve().is_relative_to(cfg.raw_root.resolve()):
+        raise PermissionError(f"Refusing to write inside the raw-data folder: {folder}")
+    _plot(folder / "dead_pixel_check.png", camera, empty, fixed, layout)
+    _save_images(folder, empty, fixed, layout)
+    print(f"  figures and images: {folder}\n")
     return all(c.ok for c in checks) and after.ok
 
 
@@ -201,7 +251,7 @@ def main() -> None:
     args = parser.parse_args()
     cfg = load_config(args.config)
     if cfg.dead_pixels is None:
-        raise ValueError(f"{args.config}: the dead_pixels and excluded_rows sections are missing")
+        raise ValueError(f"{args.config}: the dead_pixels and excluded sections are missing")
     settings = cfg.dead_pixels
     print(format_report(verify_run(cfg)))
     print()
