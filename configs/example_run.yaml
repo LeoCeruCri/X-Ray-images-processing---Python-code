@@ -90,28 +90,37 @@ dead_pixels:
   # higher column (row) numbers. Set them from the output of
   # scripts/check_dead_pixels.py; processing stops if they do not match the
   # empty-bed image. Small bed (empty bed 2026-07-27): top -1 in all cameras,
-  # bottom -2 (camera 1) and -1 (cameras 2, 3); full-height column 775 (0).
+  # bottom -2 (camera 1) and -1 (cameras 2, 3); full-height columns 0.
   shifts:
     1: {columns_top: -1, columns_bottom: -2, columns_full: 0, seam_row: 0}
     2: {columns_top: -1, columns_bottom: -1, columns_full: 0, seam_row: 0}
     3: {columns_top: -1, columns_bottom: -1, columns_full: 0, seam_row: 0}
   # Map lines that are not dead in this campaign: detector columns as written
   # in the map (before the shift), per camera and kind. They are neither
-  # checked nor interpolated. Small bed: camera 1 bottom 485, 695 and 1220
-  # show no dip (empty bed 2026-07-27); of the double column 774-775 only 775
-  # is a line; camera 2 top to be confirmed.
+  # checked nor interpolated. Small bed (empty bed 2026-07-27): camera 1
+  # bottom 485, 695, 1220 and camera 2 top 198, 489 show no dip; column 774 is
+  # healthy in camera 2.
   absent:
-    1: {columns_bottom: [485, 695, 1220], columns_full: [774]}
-    2: {columns_full: [774]}
+    1: {columns_bottom: [485, 695, 1220]}
+    2: {columns_top: [198, 489], columns_full: [774]}
+  # Map lines that are interpolated but too faint for the position check (it
+  # requires I / I_interpolated < max_line_ratio). They move with the shift of
+  # their kind. Small bed: 774 is 6-11 % darker than its neighbours in cameras
+  # 1 and 3, next to the line 775 (0.65-0.78); 774-775 is interpolated from
+  # 773 and 776.
+  faint:
+    1: {columns_full: [774]}
     3: {columns_full: [774]}
   # Dead rows on each side of the seam centre. Small bed: one row, 415 (0), as
   # in 3ct-tools.
   seam_half_width: 0
   # Thresholds of the automatic checks. The seam columns are not fully dead but
-  # much darker than their neighbours (small bed: 0-0.66 of the interpolated
-  # value; healthy columns ~1); features of the empty column dip up to ~16 %.
+  # much darker than their neighbours (small bed: 0-0.78 of the interpolated
+  # value; healthy columns and wrong positions ~1); features of the empty column
+  # dip up to ~16 %, so the residual check does not see lines fainter than
+  # that: inspect empty_lines_after.png.
   check:
     max_shift: 3              # px searched on each side of the configured position
-    max_line_ratio: 0.8       # mapped line: I / I_interpolated must stay below this
+    max_line_ratio: 0.9       # mapped line: I / I_interpolated must stay below this
     residual_window: 9        # px (odd); running median for the local-minimum search
     residual_tolerance: 0.2   # corrected profile may not dip more than 20 % below it

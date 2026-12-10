@@ -96,6 +96,37 @@ def load_line_map(path: Path) -> DetectorLineMap:
     )
 
 
+def select_map_columns(
+    line_map: DetectorLineMap, selection: Mapping[int, Mapping[str, Iterable[int]]], section: str
+) -> dict[int, dict[str, frozenset[int]]]:
+    """Validate a camera -> kind -> columns selection of map lines.
+
+    Columns are detector columns as written in the map (before the campaign
+    shift). ``section`` names the YAML section in the error messages.
+
+    Raises:
+        KeyError: Unknown camera or kind.
+        ValueError: A column that is not in the map for that camera and kind.
+    """
+    out: dict[int, dict[str, frozenset[int]]] = {}
+    for cam, kinds in selection.items():
+        cam = int(cam)
+        if cam not in line_map.cameras:
+            raise KeyError(f"dead_pixels.{section}: camera {cam} is not in the line map")
+        out[cam] = {}
+        for kind, cols in kinds.items():
+            if kind not in COLUMN_KINDS:
+                raise KeyError(f"dead_pixels.{section}: unknown kind {kind!r} (camera {cam})")
+            cols = frozenset(int(c) for c in cols)
+            unknown = sorted(cols - set(getattr(line_map.cameras[cam], kind)))
+            if unknown:
+                raise ValueError(
+                    f"dead_pixels.{section}: camera {cam} {kind} has no column {unknown}"
+                )
+            out[cam][kind] = cols
+    return out
+
+
 def without_absent_lines(
     line_map: DetectorLineMap, absent: Mapping[int, Mapping[str, Iterable[int]]]
 ) -> DetectorLineMap:
@@ -109,17 +140,9 @@ def without_absent_lines(
         ValueError: A column that is not in the map for that camera and kind.
     """
     cameras = dict(line_map.cameras)
-    for cam, kinds in absent.items():
-        if cam not in cameras:
-            raise KeyError(f"dead_pixels.absent: camera {cam} is not in the line map")
+    for cam, kinds in select_map_columns(line_map, absent, "absent").items():
         lines = {kind: getattr(cameras[cam], kind) for kind in COLUMN_KINDS}
         for kind, cols in kinds.items():
-            if kind not in COLUMN_KINDS:
-                raise KeyError(f"dead_pixels.absent: unknown kind {kind!r} (camera {cam})")
-            cols = {int(c) for c in cols}
-            unknown = sorted(cols - set(lines[kind]))
-            if unknown:
-                raise ValueError(f"dead_pixels.absent: camera {cam} {kind} has no column {unknown}")
             lines[kind] = tuple(c for c in lines[kind] if c not in cols)
         cameras[cam] = CameraLines(**lines)
     return replace(line_map, cameras=cameras)
@@ -203,6 +226,9 @@ class DeadPixelSettings:
     excluded_rows: range
     excluded_columns: range
     check: CheckSettings
+    # Map lines that are interpolated but too faint for the position check:
+    # camera -> kind -> detector columns (before the shift).
+    faint: Mapping[int, Mapping[str, frozenset[int]]] = field(default_factory=dict)
 
     def layout(
         self,
@@ -221,6 +247,7 @@ class DeadPixelSettings:
             self.seam_half_width,
             self.excluded_rows,
             self.excluded_columns,
+            self.faint.get(camera, {}),
         )
 
 
@@ -245,6 +272,14 @@ def parse_dead_pixel_settings(
     # Lines of the published map that are not dead in this campaign.
     absent = {int(cam): kinds for cam, kinds in (dp.get("absent") or {}).items()}
     line_map = without_absent_lines(load_line_map(Path(config_dir) / dp["line_map"]), absent)
+    # Lines interpolated but left out of the position check (too faint).
+    faint = select_map_columns(line_map, dp.get("faint") or {}, "faint")
+    for cam, kinds in faint.items():
+        for kind, cols in kinds.items():
+            if set(getattr(line_map.cameras[cam], kind)) <= cols:
+                raise ValueError(
+                    f"dead_pixels.faint: camera {cam} {kind} would have no line left to check"
+                )
 
     shifts = {
         int(cam): LineShifts(**{k: int(v) for k, v in s.items()}) for cam, s in dp["shifts"].items()
@@ -272,6 +307,7 @@ def parse_dead_pixel_settings(
         seam_half_width=seam_half_width,
         excluded_rows=excluded["rows"],
         excluded_columns=excluded["columns"],
+        faint=faint,
         check=CheckSettings(**dp["check"]),
     )
 
@@ -308,8 +344,11 @@ class LineLayout:
         top_rows, bottom_rows: Analysed rows above and below the seam band.
         seam_rows: Image rows of the seam band (empty if the seam lies outside
             the analysed rows).
-        lines: Map lines per kind (``COLUMN_KINDS``), as image columns after
-            the shift, each line a tuple of adjacent columns.
+        lines: Map lines checked per kind (``COLUMN_KINDS``), as image columns
+            after the shift, each line a tuple of adjacent columns. Faint
+            columns are left out.
+        corrected: Like ``lines`` but including the faint columns: what is
+            interpolated.
         segments: What ``correct_dead_lines`` interpolates, in order: column
             segments first, then the seam (so the seam is interpolated from
             rows whose dead columns are already corrected).
@@ -322,6 +361,7 @@ class LineLayout:
     bottom_rows: range
     seam_rows: range
     lines: Mapping[str, tuple[tuple[int, ...], ...]]
+    corrected: Mapping[str, tuple[tuple[int, ...], ...]]
     segments: tuple[LineSegment, ...] = field(repr=False)
 
     @property
@@ -357,6 +397,7 @@ def build_layout(
     seam_half_width: int,
     excluded_rows: range,
     excluded_columns: range = range(0),
+    faint_columns: Mapping[str, Iterable[int]] | None = None,
 ) -> LineLayout:
     """Place the dead lines of ``camera`` in an image of ``image_shape``.
 
@@ -403,11 +444,22 @@ def build_layout(
         )
 
     cam = line_map.cameras[camera]
-    lines = {
+    faint_columns = {kind: set(cols) for kind, cols in (faint_columns or {}).items()}
+    corrected = {
         kind: tuple(_runs(c + shifts.get(kind) for c in getattr(cam, kind)))
         for kind in COLUMN_KINDS
     }
-    for kind, runs in lines.items():
+    lines = {
+        kind: tuple(
+            _runs(
+                c + shifts.get(kind)
+                for c in getattr(cam, kind)
+                if c not in faint_columns.get(kind, ())
+            )
+        )
+        for kind in COLUMN_KINDS
+    }
+    for kind, runs in corrected.items():
         for run in runs:
             if run[0] - 1 < excluded_columns.stop or run[-1] + 1 >= n_cols:
                 raise ValueError(f"{kind} line {run} has no neighbour inside the image")
@@ -421,7 +473,7 @@ def build_layout(
     ):
         if len(rows) == 0:
             continue
-        cols = [c for kind in kinds for run in lines[kind] for c in run]
+        cols = [c for kind in kinds for run in corrected[kind] for c in run]
         for run in _runs(cols):
             label = f"{part} col {run[0]}" + (f"-{run[-1]}" if len(run) > 1 else "")
             segments.append(LineSegment(axis=1, first=run[0], last=run[-1], span=rows, label=label))
@@ -443,6 +495,7 @@ def build_layout(
         bottom_rows=bottom_rows,
         seam_rows=seam_rows,
         lines=lines,
+        corrected=corrected,
         segments=tuple(segments),
     )
 
@@ -728,6 +781,6 @@ def residual_minima(image: np.ndarray, layout: LineLayout, check: CheckSettings)
 
 
 def mapped_columns(layout: LineLayout, part: str) -> set[int]:
-    """Image columns of the map lines that apply to ``part`` ('top' or 'bottom')."""
+    """Image columns interpolated in ``part`` ('top' or 'bottom'), faint ones included."""
     kinds = ("columns_top", "columns_full") if part == "top" else ("columns_bottom", "columns_full")
-    return {c for kind in kinds for run in layout.lines[kind] for c in run}
+    return {c for kind in kinds for run in layout.corrected[kind] for c in run}

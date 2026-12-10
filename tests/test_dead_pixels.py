@@ -307,7 +307,9 @@ def test_example_run_settings_are_read():
     s = dp.parse_dead_pixel_settings(_example_cfg(), EXAMPLE_RUN.parent, [1, 2, 3])
     assert s.excluded_rows == range(1)
     assert s.excluded_columns == range(14)
-    assert s.line_map.cameras[1].columns_full == (775,)
+    assert s.line_map.cameras[1].columns_full == (774, 775)
+    assert s.line_map.cameras[2].columns_full == (775,)
+    assert s.faint == {1: {"columns_full": frozenset({774})}, 3: {"columns_full": frozenset({774})}}
     assert s.seam_half_width == 0
     assert set(s.shifts) == {1, 2, 3}
     assert s.check.max_shift == 3
@@ -354,6 +356,61 @@ def test_invalid_absent_lines_are_refused(line_map, absent, error):
 def test_absent_section_is_read():
     s = dp.parse_dead_pixel_settings(_example_cfg(), EXAMPLE_RUN.parent, [1, 2, 3])
     assert 695 not in s.line_map.cameras[1].columns_bottom
+
+
+def _faint_settings(line_map, faint):
+    return dp.DeadPixelSettings(
+        line_map=line_map,
+        shifts={cam: dp.LineShifts() for cam in (1, 2, 3)},
+        seam_half_width=0,
+        excluded_rows=EXCLUDED_ROWS,
+        excluded_columns=EXCLUDED_COLUMNS,
+        check=dp.CheckSettings(
+            max_shift=3, max_line_ratio=0.9, residual_window=9, residual_tolerance=0.2
+        ),
+        faint=faint,
+    )
+
+
+def test_faint_column_is_interpolated_but_not_checked(line_map):
+    # As in camera 1 of the small bed: 775 at 0.65, 774 only 8 % darker.
+    settings = _faint_settings(line_map, {1: {"columns_full": frozenset({774})}})
+    layout = settings.layout(1, SHAPE, START_LINE)
+    assert layout.lines["columns_full"] == ((775,),)
+    assert layout.corrected["columns_full"] == ((774, 775),)
+    img = _empty_bed_like()
+    dark = img.copy()
+    for seg in layout.segments:  # the other lines dark as usual
+        if seg.axis == 1 and seg.first != 774:
+            dark[seg.span.start : seg.span.stop, seg.first : seg.last + 1] *= DEAD_FRACTION
+    dark[415, :] *= DEAD_FRACTION
+    dark[:, 774] *= 0.92
+    dark[:, 775] *= 0.65
+    check = dp.check_kind(dark, settings, 1, START_LINE, "columns_full")
+    assert check.ok and list(check.ratios) == ["col 775"]
+    fixed = dp.correct_dead_lines(dark, layout)
+    # 774 and 775 interpolated together from 773 and 776: no residual dip.
+    profile = dp.column_profile(fixed, layout.top_rows, layout.excluded_columns)
+    ratio = profile[772:778] / np.interp(np.arange(772, 778), [772, 777], profile[[772, 777]])
+    np.testing.assert_allclose(ratio, 1, atol=2e-3)
+    assert 774 in dp.mapped_columns(layout, "top")
+
+
+def test_faint_column_moves_with_its_kind(line_map):
+    settings = _faint_settings(line_map, {1: {"columns_top": frozenset({485})}})
+    layout = settings.layout(1, SHAPE, START_LINE, dp.LineShifts(columns_top=-1))
+    assert (484,) in layout.corrected["columns_top"]
+    assert (484,) not in layout.lines["columns_top"]
+
+
+def test_faint_section_is_validated():
+    cfg = _example_cfg()
+    cfg["dead_pixels"]["faint"] = {1: {"columns_full": [773]}}
+    with pytest.raises(ValueError, match="no column"):
+        dp.parse_dead_pixel_settings(cfg, EXAMPLE_RUN.parent, [1, 2, 3])
+    cfg["dead_pixels"]["faint"] = {1: {"columns_full": [774, 775]}}
+    with pytest.raises(ValueError, match="no line left"):
+        dp.parse_dead_pixel_settings(cfg, EXAMPLE_RUN.parent, [1, 2, 3])
 
 
 def test_absolute_line_map_path_is_accepted(tmp_path):
