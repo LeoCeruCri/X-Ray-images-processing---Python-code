@@ -40,3 +40,35 @@ block_size: 100
 frames: {start: 1, stop: 201, step: 1}
 # Frames averaged for the dark, empty and packed references.
 reference_frames: {start: 20, stop: 120, step: 1}
+
+# Artefact detection (scripts/artifact_indicators.py). PROVISIONAL values, to be
+# calibrated on complete runs (largest |z| and excess seen without failures).
+artifacts:
+  # Counts taken as saturated (14-bit detector stored in 16-bit TIFF).
+  saturation_level: 16383
+  # Frames used as baseline (30 s at 45 Hz): the images in it must be free of
+  # artefacts. Lost frames do not matter here (in Plate7_30Lmin camera 2 already
+  # loses frames around frame 810, but its images stay correct).
+  baseline_frames: {start: 1, stop: 1351}
+  # Largest |robust z| (median/MAD of the baseline) accepted for mean,
+  # mean_abs_diff, max_row_jump and max_col_jump. Plate6_30Lmin (complete run):
+  # largest |z| without artefacts 8.2 (Plate7_30Lmin: 12.1); the spurious band
+  # at frame 6233 gave 152.
+  max_abs_robust_z: 20.0
+  # Largest increase of the zero-pixel fraction over the baseline (Plate6_30Lmin:
+  # 0 without artefacts, 6.7e-3 at frame 6233). The saturated fraction is only
+  # reported: the air beside the column may saturate by design.
+  max_excess_fraction: 0.001
+  # Bands of rows from another frame (seen in Plate7_30Lmin). Plate6_30Lmin:
+  # row_seam up to |z| ~13 without artefacts; bands give 150-2250.
+  # largest |robust z| of any row pair for row_seam (seam at the band edges),
+  max_abs_row_z: 20.0
+  # smallest change of a row vs the previous frame, relative to its typical
+  # value, for row_change (a row copied from the previous frame gives ~0).
+  min_row_change_ratio: 0.2
+  # Runs with lost frames only: frames removed before the first flagged frame
+  # (1 s at 45 Hz). In complete runs flagged frames are excluded one by one.
+  margin_frames: 45
+  # Cross-camera check: window length and largest lag searched (frames).
+  lag_window_frames: 1350
+  max_lag_frames: 45
