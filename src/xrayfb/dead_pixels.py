@@ -251,6 +251,16 @@ class DeadPixelSettings:
         )
 
 
+# Keys of the dead_pixels section; any other key is an error.
+DEAD_PIXEL_KEYS = frozenset({"line_map", "shifts", "absent", "faint", "seam_half_width", "check"})
+
+
+def _require_known_keys(section: str, values: Mapping, known: Iterable[str]) -> None:
+    unknown = sorted(set(values) - set(known))
+    if unknown:
+        raise KeyError(f"{section}: unknown keys {unknown} (expected some of {sorted(known)})")
+
+
 def parse_dead_pixel_settings(
     cfg: Mapping, config_dir: Path, cameras: Iterable[int]
 ) -> DeadPixelSettings | None:
@@ -269,6 +279,8 @@ def parse_dead_pixel_settings(
         return None
     if "excluded" not in cfg:
         raise KeyError("A run YAML with dead_pixels also needs excluded")
+    _require_known_keys("dead_pixels", dp, DEAD_PIXEL_KEYS)
+    _require_known_keys("excluded", cfg["excluded"], {"rows", "columns"})
     # Lines of the published map that are not dead in this campaign.
     absent = {int(cam): kinds for cam, kinds in (dp.get("absent") or {}).items()}
     line_map = without_absent_lines(load_line_map(Path(config_dir) / dp["line_map"]), absent)

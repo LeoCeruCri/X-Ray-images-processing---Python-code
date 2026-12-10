@@ -116,10 +116,55 @@ def _require_absolute(name: str, path: Path) -> None:
         )
 
 
+# Top-level keys of a run YAML. Any other key is an error, so that a misspelt
+# or misplaced section is not silently ignored.
+KNOWN_KEYS = frozenset(
+    {
+        "raw_root",
+        "output_root",
+        "cameras",
+        "folders",
+        "acquisition",
+        "first_valid_frame",
+        "block_size",
+        "frames",
+        "reference_frames",
+        "artifacts",
+        "excluded",
+        "dead_pixels",
+    }
+)
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """YAML loader that refuses repeated keys (PyYAML keeps the last one silently)."""
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"repeated key {key!r}", key_node.start_mark
+                )
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def read_run_yaml(path: Path) -> dict:
+    """Parse a run YAML, refusing repeated and unknown top-level keys."""
+    with open(path, encoding="utf-8") as fh:
+        # _UniqueKeyLoader is a SafeLoader: no arbitrary Python objects.
+        cfg = yaml.load(fh, Loader=_UniqueKeyLoader)
+    unknown = sorted(set(cfg) - KNOWN_KEYS)
+    if unknown:
+        raise ValueError(f"{path}: unknown keys {unknown}")
+    return cfg
+
+
 def load_config(path: Path) -> RunConfig:
     """Read a run configuration and check that the referenced folders exist."""
-    with open(path, encoding="utf-8") as fh:
-        cfg = yaml.safe_load(fh)
+    cfg = read_run_yaml(path)
 
     raw_root = Path(cfg["raw_root"])
     output_root = Path(cfg["output_root"])

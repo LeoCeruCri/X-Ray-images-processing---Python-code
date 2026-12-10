@@ -124,3 +124,26 @@ def test_dead_pixels_section_is_optional_and_read(tmp_path):
     cfg = load_config(_write_config(tmp_path, dead_pixels=section, excluded=example["excluded"]))
     assert cfg.dead_pixels.excluded_columns == range(14)
     assert cfg.dead_pixels.line_map.seam_row == 763
+
+
+def test_unknown_top_level_key_is_refused(tmp_path):
+    # e.g. a section pasted outside dead_pixels
+    with pytest.raises(ValueError, match="unknown keys"):
+        load_config(_write_config(tmp_path, faint={1: {"columns_full": [774]}}))
+
+
+def test_repeated_key_is_refused(tmp_path):
+    path = _write_config(tmp_path)
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text + "\nblock_size: 50\n", encoding="utf-8")
+    with pytest.raises(yaml.YAMLError, match="repeated key 'block_size'"):
+        load_config(path)
+
+
+def test_repeated_nested_key_is_refused(tmp_path):
+    path = tmp_path / "nested.yaml"
+    path.write_text("dead_pixels:\n  faint: {}\n  faint: {1: {}}\n", encoding="utf-8")
+    from xrayfb.config import read_run_yaml
+
+    with pytest.raises(yaml.YAMLError, match="repeated key 'faint'"):
+        read_run_yaml(path)

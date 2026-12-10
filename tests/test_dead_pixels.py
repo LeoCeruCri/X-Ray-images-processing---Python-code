@@ -413,6 +413,14 @@ def test_faint_section_is_validated():
         dp.parse_dead_pixel_settings(cfg, EXAMPLE_RUN.parent, [1, 2, 3])
 
 
+@pytest.mark.parametrize("section", ["dead_pixels", "excluded"])
+def test_unknown_keys_in_the_sections_are_refused(section):
+    cfg = _example_cfg()
+    cfg[section]["fiant"] = {}
+    with pytest.raises(KeyError, match="unknown keys"):
+        dp.parse_dead_pixel_settings(cfg, EXAMPLE_RUN.parent, [1, 2, 3])
+
+
 def test_absolute_line_map_path_is_accepted(tmp_path):
     cfg = _example_cfg()
     cfg["dead_pixels"]["line_map"] = str(MAP_PATH)
