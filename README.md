@@ -16,7 +16,7 @@ comes in phase 2.
 | Block reading in float32, `img_0` skipped | `xrayfb.io` | done |
 | Dark subtraction | `xrayfb.corrections` | done |
 | Per-frame artefact indicators; valid part of runs with failures | `xrayfb.artifacts`, `scripts/artifact_indicators.py` | provisional thresholds, to calibrate on real runs |
-| Dead-pixel interpolation | `xrayfb.corrections` | generic mask version; detector line map pending |
+| Dead-pixel lines: map, position check on the empty bed, interpolation; top rows excluded | `xrayfb.dead_pixels` | provisional thresholds, to calibrate on the empty bed |
 | Cross-scatter correction | – | pending |
 | Two-point holdup (empty / packed bed) | `xrayfb.holdup` | done (uncorrected) |
 | Beam-hardening and dynamic-bias correction | – | pending |
@@ -42,7 +42,10 @@ VS Code picks up `.venv` and the tests automatically (`.vscode/settings.json`).
 
 1. Copy `configs/example_run.yaml` to `configs/local/<run>.yaml` (ignored by
    git) and set the paths.
-2. Run `python scripts/quick_holdup.py configs/local/<run>.yaml`.
+2. Run `python scripts/check_dead_pixels.py configs/local/<run>.yaml` once per
+   session and set `dead_pixels.shifts` from its output (the dead-line map
+   shifts 1-2 px between campaigns; processing stops if it does not fit).
+3. Run `python scripts/quick_holdup.py configs/local/<run>.yaml`.
 
 ## Data rules
 
@@ -59,7 +62,10 @@ VS Code picks up `.venv` and the tests automatically (`.vscode/settings.json`).
 
 - [RikVolger/3ct-tools](https://github.com/RikVolger/3ct-tools) (MIT): reference
   for the preprocessing steps; adapted code is credited where it is used
-  (so far: the settings-file name and layout in `xrayfb.settings`). Do not run
+  (so far: the settings-file name and layout in `xrayfb.settings`; the dead-line
+  map `configs/detector/dead_pixel_lines.yaml`, copied with its licence in
+  `configs/detector/LICENSE-3ct-tools`, and the row offset used in
+  `xrayfb.dead_pixels`). Do not run
   its readers on raw data: `singlecam_mean` writes `average.tif` into the camera
   folder by default.
 - [RikVolger/fluidized-bed-ct](https://github.com/RikVolger/fluidized-bed-ct) and
