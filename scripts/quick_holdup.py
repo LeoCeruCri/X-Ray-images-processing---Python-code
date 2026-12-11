@@ -4,6 +4,9 @@ Usage (from the repository root, with the environment active):
 
     python scripts/quick_holdup.py configs/local/my_run.yaml
 
+This is the holdup of the time-averaged intensity, a quick check only: the
+mean of the per-frame holdup (scripts/holdup_frames.py) is the result to use.
+
 Writes ``<output_root>/<measurement>/camera N/mean_holdup.tif`` and a PNG
 overview per camera. Dead pixel lines are interpolated and the excluded image
 edges set to NaN; the holdup uses the two-point method
@@ -22,7 +25,7 @@ from xrayfb import dead_pixels as dp
 from xrayfb import io
 from xrayfb.config import load_config
 from xrayfb.corrections import subtract_dark
-from xrayfb.holdup import two_point_holdup
+from xrayfb.holdup import MIN_CONTRAST_LOG_RATIO, two_point_holdup
 from xrayfb.run_checks import format_report, require_explicit_stop_if_incomplete, verify_run
 
 # Display range of the overview figure (holdup is dimensionless).
@@ -57,7 +60,11 @@ def process_camera(cfg, dp_settings: dp.DeadPixelSettings, camera: int) -> np.nd
 
     # Clip at 1 count so that the logarithm is defined; flagged pixels are rare
     # and appear as outliers in the figure.
-    holdup = two_point_holdup(np.maximum(meas, 1), np.maximum(empty, 1), np.maximum(packed, 1))
+    # Same minimum contrast as holdup_frames.py when the YAML has a holdup section.
+    min_contrast = MIN_CONTRAST_LOG_RATIO if cfg.holdup is None else cfg.holdup.min_contrast
+    holdup = two_point_holdup(
+        np.maximum(meas, 1), np.maximum(empty, 1), np.maximum(packed, 1), min_contrast
+    )
     return dp.mask_excluded(holdup, layout)
 
 

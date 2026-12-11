@@ -18,6 +18,7 @@ Rules enforced here:
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -191,6 +192,28 @@ def mean_image(
     """Time-averaged image of one camera, read block by block."""
     blocks = iter_blocks(folder, frames, block_size, first_valid_frame)
     return mean_of_blocks(b.data for b in blocks)
+
+
+def with_progress(
+    blocks: Iterator[FrameBlock], label: str, n_frames: int, interval_s: float
+) -> Iterator[FrameBlock]:
+    """Pass blocks through, printing frames done, elapsed time and an estimate
+    of the time left at most every ``interval_s`` seconds (and at the end)."""
+    start = last_print = time.perf_counter()
+    done = 0
+    for block in blocks:
+        yield block
+        done += block.frames.size
+        now = time.perf_counter()
+        if now - last_print >= interval_s or done == n_frames:
+            elapsed = now - start
+            left = elapsed / done * (n_frames - done)
+            print(
+                f"  {label}: {done}/{n_frames} frames, {elapsed / 60:.1f} min elapsed,"
+                f" ~{left / 60:.1f} min left",
+                flush=True,
+            )
+            last_print = now
 
 
 def block_memory_bytes(image_shape: tuple[int, int], block_size: int) -> int:

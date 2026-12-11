@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 from xrayfb.dead_pixels import DeadPixelSettings, parse_dead_pixel_settings
+from xrayfb.frame_holdup import HeightBands
 from xrayfb.settings import ExpectedAcquisition
 
 
@@ -56,6 +57,25 @@ class ArtifactConfig:
 
 
 @dataclass(frozen=True)
+class SaveFramesConfig:
+    """Optional per-frame holdup stack (``holdup.save_frames``)."""
+
+    frames: FrameRange
+    folder: Path
+
+
+@dataclass(frozen=True)
+class HoldupConfig:
+    """Parameters of the per-frame holdup (``holdup`` section of the YAML)."""
+
+    min_contrast: float
+    intensity_floor: float
+    exclude_flagged_frames: bool
+    bands: HeightBands
+    save_frames: SaveFramesConfig | None = None
+
+
+@dataclass(frozen=True)
 class RunConfig:
     raw_root: Path
     output_root: Path
@@ -75,6 +95,9 @@ class RunConfig:
     # None when the YAML has no ``dead_pixels`` section (only the scripts that
     # correct dead pixels need it); see xrayfb.dead_pixels.
     dead_pixels: DeadPixelSettings | None = None
+    # None when the YAML has no ``holdup`` section (only scripts/holdup_frames.py
+    # needs it).
+    holdup: HoldupConfig | None = None
 
 
 def _load_artifacts(section: dict | None, first_valid_frame: int) -> ArtifactConfig | None:
@@ -100,6 +123,62 @@ def _load_artifacts(section: dict | None, first_valid_frame: int) -> ArtifactCon
     if art.lag_window_frames <= 2 * art.max_lag_frames:
         raise ValueError("artifacts.lag_window_frames must exceed 2 * max_lag_frames")
     return art
+
+
+HOLDUP_KEYS = frozenset(
+    {"min_contrast", "intensity_floor", "exclude_flagged_frames", "bands", "save_frames"}
+)
+
+
+def _load_holdup(
+    section: dict | None, first_valid_frame: int, raw_root: Path
+) -> HoldupConfig | None:
+    if section is None:
+        return None
+    unknown = sorted(set(section) - HOLDUP_KEYS)
+    if unknown:
+        raise ValueError(f"holdup: unknown keys {unknown}")
+    bands = section["bands"]
+    unknown = sorted(set(bands) - {"start", "width", "count"})
+    if unknown:
+        raise ValueError(f"holdup.bands: unknown keys {unknown}")
+    exclude = section["exclude_flagged_frames"]
+    if not isinstance(exclude, bool):
+        raise TypeError("holdup.exclude_flagged_frames must be true or false")
+    cfg = HoldupConfig(
+        min_contrast=float(section["min_contrast"]),
+        intensity_floor=float(section["intensity_floor"]),
+        exclude_flagged_frames=exclude,
+        bands=HeightBands(
+            start=int(bands["start"]), width=int(bands["width"]), count=int(bands["count"])
+        ),
+        save_frames=_load_save_frames(section.get("save_frames"), first_valid_frame, raw_root),
+    )
+    if cfg.min_contrast <= 0 or cfg.intensity_floor <= 0:
+        raise ValueError("holdup.min_contrast and holdup.intensity_floor must be positive")
+    return cfg
+
+
+def _load_save_frames(
+    section: dict | None, first_valid_frame: int, raw_root: Path
+) -> SaveFramesConfig | None:
+    if section is None:
+        return None
+    unknown = sorted(set(section) - {"frames", "folder"})
+    if unknown:
+        raise ValueError(f"holdup.save_frames: unknown keys {unknown}")
+    frames = FrameRange(**section["frames"])
+    if frames.stop is None:
+        # The stack is large (2.4 MB per frame in the small bed): never "up to the end"
+        # by default.
+        raise ValueError("holdup.save_frames.frames needs an explicit stop")
+    if frames.start < first_valid_frame:
+        raise ValueError("holdup.save_frames.frames.start is below first_valid_frame")
+    folder = Path(section["folder"])
+    _require_absolute("holdup.save_frames.folder", folder)
+    if folder.resolve().is_relative_to(raw_root.resolve()):
+        raise ValueError("holdup.save_frames.folder must not be inside raw_root")
+    return SaveFramesConfig(frames=frames, folder=folder)
 
 
 def _require_absolute(name: str, path: Path) -> None:
@@ -132,6 +211,7 @@ KNOWN_KEYS = frozenset(
         "artifacts",
         "excluded",
         "dead_pixels",
+        "holdup",
     }
 )
 
@@ -215,5 +295,6 @@ def load_config(path: Path) -> RunConfig:
         block_size=block_size,
         artifacts=_load_artifacts(cfg.get("artifacts"), first_valid_frame),
         dead_pixels=parse_dead_pixel_settings(cfg, Path(path).parent, cfg["cameras"]),
+        holdup=_load_holdup(cfg.get("holdup"), first_valid_frame, raw_root),
         acquisition=acquisition,
     )
