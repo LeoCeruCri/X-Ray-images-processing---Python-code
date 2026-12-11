@@ -74,12 +74,16 @@ class HoldupReferences:
         inv_log_contrast: 1 / ln(I_empty / I_packed), float32; NaN outside
             ``valid``, so the holdup is NaN there with no extra masking.
         valid: Analysed pixels: inside the analysis mask (excluded edges left
-            out) and with ln(I_empty / I_packed) above the minimum contrast.
+            out), with a positive signal in both references and with
+            ln(I_empty / I_packed) above the minimum contrast.
+        no_signal: Pixels inside the analysis mask where the empty or the
+            packed reference is not positive after dark subtraction (left out).
     """
 
     log_packed: np.ndarray
     inv_log_contrast: np.ndarray
     valid: np.ndarray
+    no_signal: np.ndarray
 
 
 def make_references(
@@ -98,8 +102,8 @@ def make_references(
         analysis_mask: Boolean image, False in the excluded edges (whose
             intensities may be 0); None to analyse every pixel.
 
-    Raises:
-        ValueError: If a reference is not positive at an analysed pixel.
+    Pixels where a reference is not positive are left out (``no_signal``)
+    instead of raising, so that a few unexposed pixels do not stop a run.
     """
     if empty.shape != packed.shape:
         raise ValueError("empty and packed must share the image shape")
@@ -108,21 +112,24 @@ def make_references(
     mask = np.ones(empty.shape, bool) if analysis_mask is None else analysis_mask
     if mask.shape != empty.shape:
         raise ValueError("analysis_mask must have the image shape")
-    for name, arr in (("empty", empty), ("packed", packed)):
-        if np.any(arr[mask] <= 0):
-            raise ValueError(f"{name} has non-positive intensities; check dark correction")
+    # A reference at or below 0 counts after dark subtraction carries no transmitted
+    # signal: the holdup is undefined there. Such pixels are left out and reported;
+    # a large number of them points to a wrong dark or an unshielded region.
+    no_signal = mask & ((empty <= 0) | (packed <= 0))
+    usable = mask & ~no_signal
 
     with np.errstate(invalid="ignore", divide="ignore"):
-        log_packed = np.where(mask, np.log(np.where(mask, packed, 1.0)), np.nan)
-        log_empty = np.where(mask, np.log(np.where(mask, empty, 1.0)), np.nan)
+        log_packed = np.where(usable, np.log(np.where(usable, packed, 1.0)), np.nan)
+        log_empty = np.where(usable, np.log(np.where(usable, empty, 1.0)), np.nan)
     contrast = log_empty - log_packed
-    valid = mask & (contrast > min_contrast)
+    valid = usable & (contrast > min_contrast)
     with np.errstate(invalid="ignore", divide="ignore"):
         inv = np.where(valid, 1.0 / contrast, np.nan)
     return HoldupReferences(
         log_packed=np.where(valid, log_packed, np.nan).astype(np.float32),
         inv_log_contrast=inv.astype(np.float32),
         valid=valid,
+        no_signal=no_signal,
     )
 
 

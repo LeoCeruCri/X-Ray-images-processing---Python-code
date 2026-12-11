@@ -32,6 +32,7 @@ from ``reference_frames``; the script refuses overlapping frames.
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -43,7 +44,7 @@ from xrayfb import io
 from xrayfb.artifacts import write_indicators_csv
 from xrayfb.config import load_config
 from xrayfb.corrections import subtract_dark
-from xrayfb.holdup import make_references
+from xrayfb.holdup import HoldupReferences, make_references
 from xrayfb.run_checks import format_report, require_explicit_stop_if_incomplete, verify_run
 
 # Display range of the figures (holdup is dimensionless).
@@ -88,7 +89,25 @@ def _figure(image, path: Path, title: str, label: str, vmin, vmax, cmap) -> None
     plt.close(fig)
 
 
-def process_camera(cfg, camera: int, flagged: np.ndarray, out_dir: Path) -> str:
+@dataclass
+class CameraSetup:
+    """References of one camera, prepared before the long per-frame loop."""
+
+    camera: int
+    folder: Path
+    selected: list[int]
+    dark: np.ndarray
+    refs: HoldupReferences
+    layout: dp.LineLayout
+    reference_frames: list[int]
+
+
+def prepare_camera(cfg, camera: int, out_dir: Path) -> CameraSetup:
+    """Checks and references of one camera (a few minutes at most).
+
+    Run for every camera before any per-frame processing, so that a problem in
+    camera 3 does not appear after camera 1 has been processed.
+    """
     hcfg = cfg.holdup
     folder = io.camera_folder(cfg.measurement, camera)
     selected = _frames(cfg, folder, cfg.frames)
@@ -103,6 +122,7 @@ def process_camera(cfg, camera: int, flagged: np.ndarray, out_dir: Path) -> str:
 
     # References: time averages, dark-subtracted and with the dead lines interpolated
     # (linear, so correcting the average equals averaging corrected frames).
+    ref_frames = _frames(cfg, io.camera_folder(cfg.empty, camera), cfg.reference_frames)
     dark = _mean(cfg, cfg.dark, camera, cfg.reference_frames)
     empty = subtract_dark(_mean(cfg, cfg.empty, camera, cfg.reference_frames), dark)
     packed = subtract_dark(_mean(cfg, cfg.packed, camera, cfg.reference_frames), dark)
@@ -116,6 +136,37 @@ def process_camera(cfg, camera: int, flagged: np.ndarray, out_dir: Path) -> str:
     empty_bands = [lab for lab, n in zip(hcfg.bands.labels(), n_valid) if n == 0]
     if empty_bands:
         print(f"  WARNING camera {camera}: bands without analysed pixels: {empty_bands}")
+    cam_dir = out_dir / f"camera {camera}"
+    n_no_signal = int(refs.no_signal.sum())
+    print(
+        f"  references: {len(ref_frames)} frames ({ref_frames[0]}-{ref_frames[-1]});"
+        f" analysed pixels {int(refs.valid.sum())} of {refs.valid.size};"
+        f" pixels without signal in a reference (left out): {n_no_signal}"
+    )
+    if n_no_signal:
+        _no_signal_figure(empty, refs.no_signal, cam_dir / "reference_no_signal.png", camera)
+        print(f"  map of those pixels: {cam_dir / 'reference_no_signal.png'}")
+    return CameraSetup(camera, folder, selected, dark, refs, layout, ref_frames)
+
+
+def _no_signal_figure(empty: np.ndarray, no_signal: np.ndarray, path: Path, camera: int) -> None:
+    """Empty reference in grey with the pixels without signal in red."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(figsize=(6, 4), layout="constrained")
+    ax.imshow(empty, cmap="gray", vmin=0, vmax=float(np.percentile(empty, 99.5)))
+    rows, cols = np.nonzero(no_signal)
+    ax.scatter(cols, rows, s=2, c="red", marker="s", linewidths=0)
+    ax.set_title(f"Camera {camera}: {rows.size} pixels without signal (red)")
+    ax.set_xlabel("Column (bed height, distributor on the right)")
+    ax.set_ylabel("Row (VROI)")
+    fig.savefig(path, dpi=200)
+    plt.close(fig)
+
+
+def process_camera(cfg, setup: CameraSetup, flagged: np.ndarray, out_dir: Path) -> str:
+    hcfg = cfg.holdup
+    camera, folder, selected = setup.camera, setup.folder, setup.selected
+    dark, refs, layout = setup.dark, setup.refs, setup.layout
 
     keep, excluded = fh.split_excluded(selected, flagged)
 
@@ -132,14 +183,14 @@ def process_camera(cfg, camera: int, flagged: np.ndarray, out_dir: Path) -> str:
         stack_dir = (
             hcfg.save_frames.folder / cfg.measurement.relative_to(cfg.raw_root) / cam_dir.name
         )
-        size_gb = fh.FrameStackWriter.size_bytes(len(to_save), empty.shape) / 1e9
+        size_gb = fh.FrameStackWriter.size_bytes(len(to_save), dark.shape) / 1e9
         print(f"  Saving {len(to_save)} frames ({size_gb:.2f} GB) to {stack_dir}")
         stack = fh.FrameStackWriter(
             stack_dir,
             to_save,
             np.isin(to_save, flagged),
             cfg.acquisition.framerate_hz,
-            empty.shape,
+            dark.shape,
             cfg.raw_root,
         )
 
@@ -180,11 +231,14 @@ def process_camera(cfg, camera: int, flagged: np.ndarray, out_dir: Path) -> str:
             f" excluded as artefacts: {int(excluded.sum())}"
         ),
         (
-            f"  reference frames: {cfg.reference_frames.start}-{cfg.reference_frames.stop}"
-            f" (exclusive), step {cfg.reference_frames.step}"
+            f"  reference frames: {len(setup.reference_frames)}"
+            f" ({setup.reference_frames[0]}-{setup.reference_frames[-1]})"
         ),
         f"  min_contrast: {hcfg.min_contrast:g}; intensity_floor: {hcfg.intensity_floor:g}",
-        f"  analysed pixels: {int(valid.sum())} of {valid.size}",
+        (
+            f"  analysed pixels: {int(valid.sum())} of {valid.size};"
+            f" without signal in a reference (left out): {int(refs.no_signal.sum())}"
+        ),
         (
             f"  pixel values raised to the floor: {result.n_floored}"
             f" ({result.n_floored / (valid.sum() * result.frames.size):.2e} of analysed values)"
@@ -216,9 +270,13 @@ def main() -> None:
     out_dir = cfg.output_root / cfg.measurement.relative_to(cfg.raw_root)
     flagged = _flagged_frames(cfg, out_dir)
     print(f"\nFrames flagged as artefacts (excluded in every camera): {flagged.size}")
+    setups = []
     for camera in cfg.cameras:
-        print(f"\nCamera {camera}: references and per-frame holdup...", flush=True)
-        print(process_camera(cfg, camera, flagged, out_dir))
+        print(f"\nCamera {camera}: checks and references...", flush=True)
+        setups.append(prepare_camera(cfg, camera, out_dir))
+    for setup in setups:
+        print(f"\nCamera {setup.camera}: per-frame holdup...", flush=True)
+        print(process_camera(cfg, setup, flagged, out_dir))
 
 
 if __name__ == "__main__":

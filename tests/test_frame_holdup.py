@@ -84,12 +84,24 @@ def test_excluded_edges_and_low_contrast_are_nan():
     assert np.isfinite(alpha[refs.valid]).all() and refs.valid.sum() == SHAPE[0] * 39 - 1
 
 
-def test_non_positive_reference_inside_the_mask_is_refused():
+def test_reference_pixels_without_signal_are_left_out():
+    """A pixel at or below 0 counts in either reference (after dark subtraction) has
+    no transmitted signal: NaN and reported, without stopping the run."""
     empty, packed, _ = _refs()
-    packed = packed.copy()
-    packed[3, 3] = 0.0
-    with pytest.raises(ValueError, match="non-positive"):
-        make_references(empty, packed, MIN_CONTRAST)
+    empty, packed = empty.copy(), packed.copy()
+    empty[3, 3] = 0.0  # unexposed in the empty bed
+    packed[7, 20] = -2.0  # below the dark in the packed bed
+    empty[:, 0] = packed[:, 0] = 0.0  # excluded edge: not reported
+    mask = np.ones(SHAPE, bool)
+    mask[:, 0] = False
+    refs = make_references(empty, packed, MIN_CONTRAST, mask)
+    expected = np.zeros(SHAPE, bool)
+    expected[3, 3] = expected[7, 20] = True
+    np.testing.assert_array_equal(refs.no_signal, expected)
+    alpha = holdup_from_intensity(make_measurement(np.full(SHAPE, 0.5)), refs, FLOOR)
+    assert np.isnan(alpha[3, 3]) and np.isnan(alpha[7, 20])
+    assert refs.valid.sum() == SHAPE[0] * 39 - 2
+    np.testing.assert_allclose(alpha[refs.valid], 0.5, atol=1e-5)
 
 
 def test_floor_keeps_the_logarithm_defined():
