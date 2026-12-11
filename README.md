@@ -19,6 +19,7 @@ comes in phase 2.
 | Dead-pixel lines: map, position check on the empty bed, interpolation; top rows excluded | `xrayfb.dead_pixels` | provisional thresholds, to calibrate on the empty bed |
 | Cross-scatter correction | – | pending |
 | Two-point holdup (empty / packed bed) | `xrayfb.holdup` | done (uncorrected) |
+| Per-frame holdup: mean and std maps, holdup per height band over time, optional float16 stack | `xrayfb.frame_holdup`, `scripts/holdup_frames.py` | done (uncorrected); band width provisional |
 | Beam-hardening and dynamic-bias correction | – | pending |
 | Bubble detection and properties | – | pending |
 
@@ -45,7 +46,11 @@ VS Code picks up `.venv` and the tests automatically (`.vscode/settings.json`).
 2. Run `python scripts/check_dead_pixels.py configs/local/<run>.yaml` once per
    session and set `dead_pixels.shifts` from its output (the dead-line map
    shifts 1-2 px between campaigns; processing stops if it does not fit).
-3. Run `python scripts/quick_holdup.py configs/local/<run>.yaml`.
+3. Run `python scripts/artifact_indicators.py configs/local/<run>.yaml` (writes
+   `flagged_frames.csv`, the frames excluded from the holdup).
+4. Run `python scripts/holdup_frames.py configs/local/<run>.yaml`: the mean of
+   the per-frame holdup is the result to use. `scripts/quick_holdup.py` (holdup
+   of the mean intensity) is only a quick check.
 
 ## Data rules
 

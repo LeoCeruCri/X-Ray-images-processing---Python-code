@@ -124,3 +124,27 @@ dead_pixels:
     max_line_ratio: 0.9       # mapped line: I / I_interpolated must stay below this
     residual_window: 9        # px (odd); running median for the local-minimum search
     residual_tolerance: 0.2   # corrected profile may not dip more than 20 % below it
+
+# Per-frame holdup (scripts/holdup_frames.py; decision 2026-12-03 for save_frames).
+holdup:
+  # Minimum ln(I_empty / I_packed) of an analysed pixel; below it the holdup is NaN.
+  # It also removes the edges without bed, the only place where the detector
+  # saturates. Same value as the former default of xrayfb.holdup.
+  min_contrast: 1.0e-3
+  # Dark-corrected intensities below this (counts) are raised to it before the
+  # logarithm; the number of such values is reported (expected ~0).
+  intensity_floor: 1.0
+  # Exclude the frames listed in <output_root>/<measurement>/flagged_frames.csv
+  # (scripts/artifact_indicators.py) from every camera. false only for tests.
+  exclude_flagged_frames: true
+  # Height bands of holdup_bands.csv, in raw image columns (bed height; the
+  # distributor is on the right): band k = columns start + k*width to
+  # start + (k+1)*width (exclusive). PROVISIONAL width (to be decided); the bands
+  # must lie in the analysed columns (from 14) and should end above the lower
+  # analysis limit near the distributor (still to be computed).
+  bands: {start: 36, width: 50, count: 30}
+  # Optional per-frame holdup stack (float16, 2.4 MB per small-bed frame) for a
+  # range of frames inside `frames`, written to
+  # <folder>/<measurement>/camera N/holdup_frames.npy. null = not saved.
+  # Example for a test: {frames: {start: 1, stop: 46, step: 1}, folder: 'D:\XRay\holdup_frames'}
+  save_frames: null
