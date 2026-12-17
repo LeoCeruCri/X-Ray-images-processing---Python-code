@@ -76,6 +76,14 @@ class HoldupConfig:
 
 
 @dataclass(frozen=True)
+class ValidationConfig:
+    """Expected holdup of a validation run (``validation`` section of the YAML)."""
+
+    expected_holdup: float
+    display_half_range: float
+
+
+@dataclass(frozen=True)
 class RunConfig:
     raw_root: Path
     output_root: Path
@@ -98,6 +106,8 @@ class RunConfig:
     # None when the YAML has no ``holdup`` section (only scripts/holdup_frames.py
     # needs it).
     holdup: HoldupConfig | None = None
+    # Only in the YAML of a validation run (scripts/validate_holdup.py).
+    validation: ValidationConfig | None = None
 
 
 def _load_artifacts(section: dict | None, first_valid_frame: int) -> ArtifactConfig | None:
@@ -181,6 +191,21 @@ def _load_save_frames(
     return SaveFramesConfig(frames=frames, folder=folder)
 
 
+def _load_validation(section: dict | None) -> ValidationConfig | None:
+    if section is None:
+        return None
+    unknown = sorted(set(section) - {"expected_holdup", "display_half_range"})
+    if unknown:
+        raise ValueError(f"validation: unknown keys {unknown}")
+    cfg = ValidationConfig(
+        expected_holdup=float(section["expected_holdup"]),
+        display_half_range=float(section["display_half_range"]),
+    )
+    if cfg.display_half_range <= 0:
+        raise ValueError("validation.display_half_range must be positive")
+    return cfg
+
+
 def _require_absolute(name: str, path: Path) -> None:
     """Refuse relative roots.
 
@@ -212,6 +237,7 @@ KNOWN_KEYS = frozenset(
         "excluded",
         "dead_pixels",
         "holdup",
+        "validation",
     }
 )
 
@@ -296,5 +322,6 @@ def load_config(path: Path) -> RunConfig:
         artifacts=_load_artifacts(cfg.get("artifacts"), first_valid_frame),
         dead_pixels=parse_dead_pixel_settings(cfg, Path(path).parent, cfg["cameras"]),
         holdup=_load_holdup(cfg.get("holdup"), first_valid_frame, raw_root),
+        validation=_load_validation(cfg.get("validation")),
         acquisition=acquisition,
     )

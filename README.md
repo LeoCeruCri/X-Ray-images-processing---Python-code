@@ -20,6 +20,7 @@ comes in phase 2.
 | Cross-scatter correction | – | pending |
 | Two-point holdup (empty / packed bed) | `xrayfb.holdup` | done (uncorrected) |
 | Per-frame holdup: mean and std maps, holdup per height band over time, optional float16 stack | `xrayfb.frame_holdup`, `scripts/holdup_frames.py` | done (uncorrected); band width provisional |
+| Validation against runs of known holdup (empty vs empty, packed vs packed) | `xrayfb.validation`, `scripts/validate_holdup.py` | in progress |
 | Beam-hardening and dynamic-bias correction | – | pending |
 | Bubble detection and properties | – | pending |
 
@@ -51,6 +52,13 @@ VS Code picks up `.venv` and the tests automatically (`.vscode/settings.json`).
 4. Run `python scripts/holdup_frames.py configs/local/<run>.yaml`: the mean of
    the per-frame holdup is the result to use. `scripts/quick_holdup.py` (holdup
    of the mean intensity) is only a quick check.
+
+Validation runs: a copy of the run YAML with `folders.measurement` set to the
+empty (or packed) folder, `frames` and `reference_frames` disjoint (e.g.
+701-1350 and 1-700) and a section
+`validation: {expected_holdup: 1.0, display_half_range: 0.05}` (0.0 for the
+packed bed). Run `artifact_indicators.py` and `holdup_frames.py` on it, then
+`python scripts/validate_holdup.py <validation>.yaml`.
 
 ## Data rules
 

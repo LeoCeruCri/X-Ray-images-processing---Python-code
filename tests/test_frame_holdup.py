@@ -372,7 +372,7 @@ def _example_holdup():
 
 def test_example_holdup_section_is_read(tmp_path):
     h = load_config(_write_config(tmp_path, _example_holdup())).holdup
-    assert h.min_contrast == 1e-3 and h.intensity_floor == 1.0 and h.exclude_flagged_frames
+    assert h.min_contrast == 0.05 and h.intensity_floor == 1.0 and h.exclude_flagged_frames
     assert h.bands == fh.HeightBands(36, 50, 30) and h.save_frames is None
 
 
@@ -418,3 +418,38 @@ def test_invalid_save_frames_is_refused(tmp_path, save_frames):
 def test_invalid_holdup_section_is_refused(tmp_path, change):
     with pytest.raises((ValueError, TypeError)):
         load_config(_write_config(tmp_path, {**_example_holdup(), **change}))
+
+
+@pytest.mark.parametrize("expected", [1.0, 0.0])
+def test_min_contrast_keeps_air_pixels_out_of_the_bands(expected):
+    """Beside the column both references are equal except for noise and drift. With a
+    threshold below that difference, air pixels enter the bands and bias them."""
+    rng = np.random.default_rng(6)
+    shape, bands = (200, 60), fh.HeightBands(start=0, width=60, count=1)
+    noise, n_ref, n_frames = 0.02, 700, 50  # relative noise of one frame; frames averaged
+    in_bed = np.zeros(shape, bool)
+    in_bed[40:160] = True
+    empty = np.full(shape, I0)
+    packed = np.where(in_bed, I0 * np.exp(-MU_SOLID_L), I0) * 0.997  # drift between sessions
+
+    def noisy(image, n_averaged):
+        return image * (1 + noise / np.sqrt(n_averaged) * rng.standard_normal(shape))
+
+    empty_ref, packed_ref = noisy(empty, n_ref), noisy(packed, n_ref)
+    frames = np.stack([noisy(empty if expected else packed, 1) for _ in range(n_frames)])
+
+    def run(min_contrast):
+        refs = make_references(empty_ref, packed_ref, min_contrast)
+        result = fh.accumulate_frame_holdup(
+            _blocks(frames, range(1, n_frames + 1), [n_frames]),
+            np.zeros(shape, np.float32), refs, None, bands, FLOOR,
+        )  # fmt: skip
+        return refs.valid, result.band_values
+
+    valid, values = run(0.05)
+    np.testing.assert_array_equal(valid, in_bed)
+    assert values.mean() == pytest.approx(expected, abs=1e-3)
+    assert values.std() < 1e-3
+    valid_low, values_low = run(1e-3)
+    assert (valid_low & ~in_bed).sum() > 0.9 * (~in_bed).sum()  # air taken as bed
+    assert values_low.std() > 10 * values.std()
