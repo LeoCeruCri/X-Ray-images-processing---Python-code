@@ -129,8 +129,10 @@ dead_pixels:
 holdup:
   # Minimum ln(I_empty / I_packed) of an analysed pixel; below it the holdup is NaN.
   # It also removes the edges without bed, the only place where the detector
-  # saturates. Same value as the former default of xrayfb.holdup.
-  min_contrast: 1.0e-3
+  # saturates. It must stay well above the noise and drift of the references:
+  # with 1e-3, air pixels pass it by chance and bias the height bands. 0.05 was
+  # checked on the small bed (empty vs empty, packed vs packed, 2026-12-17).
+  min_contrast: 0.05
   # Dark-corrected intensities below this (counts) are raised to it before the
   # logarithm; the number of such values is reported (expected ~0).
   intensity_floor: 1.0
