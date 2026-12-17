@@ -3,7 +3,7 @@
 Each measurement folder holds one settings file next to its ``camera N``
 folders; its name is always ``settings  data.txt`` (lower case, two spaces). Every line is ``<key>[:]<spaces>\\t<value>``; most keys end with a
 colon, ``TriggerDelay`` does not. Only the fields this project relies on are
-interpreted: date/time, tube kV and mA, VROI (StartLine1/StopLine1), Frames
+interpreted: date/time, tube kV, mA and On/Off, camera On/Off, VROI (StartLine1/StopLine1), Frames
 and Framerate. ``Cam Mode`` is read only to check that the VROI lines apply.
 Mfc, Pressure, StartLine2/StopLine2 and Ext Exp do not reflect the runs and
 are ignored (decision of 2026-12-03); flow rates come from the YAML.
@@ -26,6 +26,7 @@ from pathlib import Path
 
 SETTINGS_FILENAME = "settings  data.txt"
 N_TUBES = 3
+N_CAMERAS = 3
 TIMESTAMP_FORMAT = "%Y%m%d_%H%M%S"  # followed by "_<n>" in the file
 SUPPORTED_CAM_MODE = "VROI"
 
@@ -42,6 +43,8 @@ class AcquisitionSettings:
     stop_line: int
     n_frames: int
     framerate_hz: float
+    tube_on: tuple[bool, ...]
+    camera_on: tuple[bool, ...]
 
     @property
     def vroi_rows(self) -> int:
@@ -79,6 +82,15 @@ def _number(fields: Mapping[str, str], key: str, kind=float):
         raise ValueError(f"Field {key!r} is not a number: {fields[key]!r}") from err
 
 
+def _on_off(fields: Mapping[str, str], key: str) -> bool:
+    states = {"On": True, "Off": False}
+    if key not in fields:
+        raise KeyError(f"Missing field {key!r} in the settings file")
+    if fields[key] not in states:
+        raise ValueError(f"Field {key!r} is neither On nor Off: {fields[key]!r}")
+    return states[fields[key]]
+
+
 def parse_settings(text: str) -> AcquisitionSettings:
     """Interpret the settings text."""
     fields = parse_lines(text)
@@ -99,6 +111,8 @@ def parse_settings(text: str) -> AcquisitionSettings:
         stop_line=stop,
         n_frames=_number(fields, "Frames", int),
         framerate_hz=_number(fields, "Framerate"),
+        tube_on=tuple(_on_off(fields, f"Tube {i}") for i in range(1, N_TUBES + 1)),
+        camera_on=tuple(_on_off(fields, f"Cam {i}") for i in range(1, N_CAMERAS + 1)),
     )
 
 
