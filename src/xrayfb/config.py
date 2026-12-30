@@ -13,6 +13,7 @@ import yaml
 
 from xrayfb.dead_pixels import DeadPixelSettings, parse_dead_pixel_settings
 from xrayfb.frame_holdup import HeightBands
+from xrayfb.scatter import ScatterConfig
 from xrayfb.settings import ExpectedAcquisition
 
 
@@ -108,6 +109,9 @@ class RunConfig:
     holdup: HoldupConfig | None = None
     # Only in the YAML of a validation run (scripts/validate_holdup.py).
     validation: ValidationConfig | None = None
+    # None when the YAML has no ``scatter`` section (only scripts/scatter_maps.py
+    # needs it).
+    scatter: ScatterConfig | None = None
 
 
 def _load_artifacts(section: dict | None, first_valid_frame: int) -> ArtifactConfig | None:
@@ -206,6 +210,26 @@ def _load_validation(section: dict | None) -> ValidationConfig | None:
     return cfg
 
 
+def _load_scatter(section: dict | None, cameras: list[int], raw_root: Path) -> ScatterConfig | None:
+    if section is None:
+        return None
+    beds = {"empty", "packed"}
+    if set(section) != beds:
+        raise ValueError(f"scatter needs exactly the keys {sorted(beds)}, got {sorted(section)}")
+    folders = {}
+    for bed in sorted(beds):
+        if set(section[bed]) != set(cameras):
+            raise ValueError(
+                f"scatter.{bed} needs one folder per camera {list(cameras)},"
+                f" got {list(section[bed])}"
+            )
+        folders[bed] = {camera: raw_root / section[bed][camera] for camera in cameras}
+        for camera, folder in folders[bed].items():
+            if not folder.is_dir():
+                raise FileNotFoundError(f"scatter.{bed}, camera {camera}: not found: {folder}")
+    return ScatterConfig(**folders)
+
+
 def _require_absolute(name: str, path: Path) -> None:
     """Refuse relative roots.
 
@@ -238,6 +262,7 @@ KNOWN_KEYS = frozenset(
         "dead_pixels",
         "holdup",
         "validation",
+        "scatter",
     }
 )
 
@@ -323,5 +348,6 @@ def load_config(path: Path) -> RunConfig:
         dead_pixels=parse_dead_pixel_settings(cfg, Path(path).parent, cfg["cameras"]),
         holdup=_load_holdup(cfg.get("holdup"), first_valid_frame, raw_root),
         validation=_load_validation(cfg.get("validation")),
+        scatter=_load_scatter(cfg.get("scatter"), cfg["cameras"], raw_root),
         acquisition=acquisition,
     )

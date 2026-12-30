@@ -17,6 +17,15 @@ folders:
   empty: 'small_bed/Empty'
   packed: 'small_bed/Packed'
 
+# Cross-scatter recordings (scripts/scatter_maps.py), relative to raw_root: for each
+# camera, the folder with only the two sources that do not face it on (S23D1 =
+# sources 2 and 3 on, detector 1). One set with the empty bed and one with the
+# packed bed, each at the settings of the measurement; averaged over
+# reference_frames. On/Off is checked against each "settings  data.txt".
+scatter:
+  empty: {1: 'small_bed/Empty_S23D1', 2: 'small_bed/Empty_S13D2', 3: 'small_bed/Empty_S12D3'}
+  packed: {1: 'small_bed/Packed_S23D1', 2: 'small_bed/Packed_S13D2', 3: 'small_bed/Packed_S12D3'}
+
 # Detector settings that the measurement and its dark, empty and packed
 # references must all have; checked against each "settings  data.txt".
 # StopLine1 is exclusive: images have stop_line - start_line rows.
