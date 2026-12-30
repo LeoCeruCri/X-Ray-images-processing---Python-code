@@ -22,7 +22,13 @@ folders:
 # sources 2 and 3 on, detector 1). One set with the empty bed and one with the
 # packed bed, each at the settings of the measurement; averaged over
 # reference_frames. On/Off is checked against each "settings  data.txt".
+# With this section, holdup_frames.py subtracts the time-averaged maps pixel by
+# pixel (decision 2026-12-30): empty reference - empty map; packed reference -
+# packed map; every measured frame - the measurement_map (packed for fluidized
+# runs; empty only for the empty-vs-empty validation). Remove the section to
+# process without scatter correction.
 scatter:
+  measurement_map: packed
   empty: {1: 'small_bed/Empty_S23D1', 2: 'small_bed/Empty_S13D2', 3: 'small_bed/Empty_S12D3'}
   packed: {1: 'small_bed/Packed_S23D1', 2: 'small_bed/Packed_S13D2', 3: 'small_bed/Packed_S12D3'}
 

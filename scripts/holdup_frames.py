@@ -17,8 +17,13 @@ For each camera, in ``<output_root>/<measurement>/camera N/``:
 Processing per frame (xrayfb.frame_holdup): dark, dead pixel lines, two-point
 holdup against the empty and packed references, NaN in the excluded edges and
 below the minimum contrast. Frames listed in ``flagged_frames.csv``
-(scripts/artifact_indicators.py) are excluded from every camera. No scatter,
-beam-hardening or dynamic-bias correction yet.
+(scripts/artifact_indicators.py) are excluded from every camera.
+
+Cross-scatter (only with a ``scatter`` section in the YAML): the time-averaged
+maps of both beds are recomputed here (about two minutes per camera); the
+empty reference gets the empty-bed map, the packed reference the packed-bed map
+and every measured frame the ``scatter.measurement_map``. Without the section
+nothing is subtracted. No beam-hardening or dynamic-bias correction yet.
 
 Optionally (``holdup.save_frames``) the per-frame holdup of a range of frames is
 written as float16 to ``<folder>/<measurement>/camera N/holdup_frames.npy``
@@ -40,7 +45,7 @@ import numpy as np
 
 from xrayfb import dead_pixels as dp
 from xrayfb import frame_holdup as fh
-from xrayfb import io
+from xrayfb import io, scatter
 from xrayfb.artifacts import write_indicators_csv
 from xrayfb.config import load_config
 from xrayfb.corrections import subtract_dark
@@ -100,6 +105,9 @@ class CameraSetup:
     refs: HoldupReferences
     layout: dp.LineLayout
     reference_frames: list[int]
+    # Map subtracted from every measured frame; None without a scatter section.
+    scatter: np.ndarray | None = None
+    scatter_note: str = "none"
 
 
 def prepare_camera(cfg, camera: int, out_dir: Path) -> CameraSetup:
@@ -130,6 +138,18 @@ def prepare_camera(cfg, camera: int, out_dir: Path) -> CameraSetup:
     dp.verify_line_positions(empty, cfg.dead_pixels, camera, start_line)
     layout = cfg.dead_pixels.layout(camera, empty.shape, start_line)
     empty, packed = (dp.correct_dead_lines(img, layout) for img in (empty, packed))
+    scatter_map, scatter_note = None, "none"
+    if cfg.scatter is not None:
+        print("  averaging the scatter maps of both beds...", flush=True)
+        maps = scatter.camera_maps(cfg, camera, dark, layout)
+        empty, packed = empty - maps["empty"].mean, packed - maps["packed"].mean
+        scatter_map = maps[cfg.scatter.measurement_map].mean
+        median = {bed: float(np.median(m.mean)) for bed, m in maps.items()}
+        scatter_note = (
+            f"empty ref - empty map (median {median['empty']:.0f} counts), packed ref -"
+            f" packed map ({median['packed']:.0f}), frames - {cfg.scatter.measurement_map} map"
+        )
+        print(f"  scatter: {scatter_note}")
     refs = make_references(empty, packed, hcfg.min_contrast, dp.analysis_mask(layout))
     hcfg.bands.check_fits(empty.shape, layout.analysed_columns)
     n_valid = hcfg.bands.valid_pixels(refs.valid)
@@ -146,7 +166,9 @@ def prepare_camera(cfg, camera: int, out_dir: Path) -> CameraSetup:
     if n_no_signal:
         _no_signal_figure(empty, refs.no_signal, cam_dir / "reference_no_signal.png", camera)
         print(f"  map of those pixels: {cam_dir / 'reference_no_signal.png'}")
-    return CameraSetup(camera, folder, selected, dark, refs, layout, ref_frames)
+    return CameraSetup(
+        camera, folder, selected, dark, refs, layout, ref_frames, scatter_map, scatter_note
+    )
 
 
 def _no_signal_figure(empty: np.ndarray, no_signal: np.ndarray, path: Path, camera: int) -> None:
@@ -198,7 +220,7 @@ def process_camera(cfg, setup: CameraSetup, flagged: np.ndarray, out_dir: Path) 
     blocks = io.with_progress(blocks, f"camera {camera}", len(keep), PROGRESS_SECONDS)
     try:
         result = fh.accumulate_frame_holdup(
-            blocks, dark, refs, layout, hcfg.bands, hcfg.intensity_floor, stack
+            blocks, dark, refs, layout, hcfg.bands, hcfg.intensity_floor, stack, setup.scatter
         )
     finally:
         if stack is not None:
@@ -235,6 +257,7 @@ def process_camera(cfg, setup: CameraSetup, flagged: np.ndarray, out_dir: Path) 
             f" ({setup.reference_frames[0]}-{setup.reference_frames[-1]})"
         ),
         f"  min_contrast: {hcfg.min_contrast:g}; intensity_floor: {hcfg.intensity_floor:g}",
+        f"  cross-scatter subtracted: {setup.scatter_note}",
         (
             f"  analysed pixels: {int(valid.sum())} of {valid.size};"
             f" without signal in a reference (left out): {int(refs.no_signal.sum())}"
@@ -266,6 +289,11 @@ def main() -> None:
     reports = verify_run(cfg)
     print(format_report(reports))
     require_explicit_stop_if_incomplete(cfg, reports)
+    if cfg.scatter is not None:
+        print("\nScatter recordings:")
+        print("\n".join(scatter.check_recordings(cfg, reports["measurement"].settings)))
+    else:
+        print("\nNo scatter section: cross-scatter is not subtracted.")
 
     out_dir = cfg.output_root / cfg.measurement.relative_to(cfg.raw_root)
     flagged = _flagged_frames(cfg, out_dir)

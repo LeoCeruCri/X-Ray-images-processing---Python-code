@@ -214,8 +214,9 @@ def _load_scatter(section: dict | None, cameras: list[int], raw_root: Path) -> S
     if section is None:
         return None
     beds = {"empty", "packed"}
-    if set(section) != beds:
-        raise ValueError(f"scatter needs exactly the keys {sorted(beds)}, got {sorted(section)}")
+    keys = beds | {"measurement_map"}
+    if set(section) != keys:
+        raise ValueError(f"scatter needs exactly the keys {sorted(keys)}, got {sorted(section)}")
     folders = {}
     for bed in sorted(beds):
         if set(section[bed]) != set(cameras):
@@ -227,7 +228,7 @@ def _load_scatter(section: dict | None, cameras: list[int], raw_root: Path) -> S
         for camera, folder in folders[bed].items():
             if not folder.is_dir():
                 raise FileNotFoundError(f"scatter.{bed}, camera {camera}: not found: {folder}")
-    return ScatterConfig(**folders)
+    return ScatterConfig(**folders, measurement_map=section["measurement_map"])
 
 
 def _require_absolute(name: str, path: Path) -> None:

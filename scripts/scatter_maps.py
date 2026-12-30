@@ -14,8 +14,8 @@ settings checks. For each camera, in ``<output_root>/<empty folder>/scatter/came
   predicted holdup error without correction and with one common map.
 
 Statistics use the analysed pixels (minimum contrast) inside the height bands.
-Nothing is corrected here: the numbers decide how to subtract the scatter from
-the fluidized frames. The per-frame holdup does not use the maps yet.
+Nothing is corrected here; scripts/holdup_frames.py subtracts the maps when the
+YAML has a ``scatter`` section.
 """
 
 from __future__ import annotations
@@ -32,42 +32,18 @@ from xrayfb.config import load_config
 from xrayfb.corrections import subtract_dark
 from xrayfb.holdup import make_references
 from xrayfb.run_checks import format_report, verify_run
-from xrayfb.settings import check_detector, check_image_rows, check_same_tubes, read_settings
 from xrayfb.validation import bed_region
 
 # Relative holdups at which the predicted error is tabulated; the map shows the middle one.
 TEST_HOLDUPS = (0.25, 0.5, 0.75)
 MAP_HOLDUP = 0.5
-BEDS = ("empty", "packed")
-
-
-def _frames(cfg, folder: Path) -> list[int]:
-    available = io.list_frames(folder)
-    selected = cfg.reference_frames.resolve(max(available))
-    return io.select_frames(available, selected, cfg.first_valid_frame)
+BEDS = scatter.BEDS
 
 
 def _reference_mean(cfg, measurement: Path, camera: int) -> np.ndarray:
     folder = io.camera_folder(measurement, camera)
-    return io.mean_image(folder, _frames(cfg, folder), cfg.block_size, cfg.first_valid_frame)
-
-
-def check_scatter_folders(cfg, measurement_settings) -> None:
-    """Settings checks of every scatter folder, before any averaging."""
-    for bed in BEDS:
-        for camera, folder in getattr(cfg.scatter, bed).items():
-            name = f"scatter.{bed}, camera {camera}"
-            acq = read_settings(folder)
-            check_detector(name, acq, cfg.acquisition)
-            check_same_tubes(name, acq, measurement_settings)
-            scatter.check_scatter_sources(name, acq, camera)
-            cam_folder = io.camera_folder(folder, camera)
-            frames = _frames(cfg, cam_folder)
-            image = io.read_frame(io.list_frames(cam_folder)[frames[0]])
-            check_image_rows(name, acq, image.shape)
-            print(
-                f"  {name}: {acq.timestamp:%Y-%m-%d %H:%M:%S}, {len(frames)} frames, {folder.name}"
-            )
+    frames = scatter.reference_frames(cfg, folder)
+    return io.mean_image(folder, frames, cfg.block_size, cfg.first_valid_frame)
 
 
 def _range(values: np.ndarray, fmt: str) -> str:
@@ -84,7 +60,7 @@ def _figure(maps, bias: np.ndarray, region: np.ndarray, camera: int, path: Path)
     panels = [
         (empty, "Scatter, empty bed (counts)", 0.0, top, "viridis"),
         (packed, "Scatter, packed bed (counts)", 0.0, top, "viridis"),
-        (diff, "Packed - empty (counts)", -half_diff, half_diff, "RdBu_r"),
+        (diff, "Scatter packed - scatter empty (counts)", -half_diff, half_diff, "RdBu_r"),
         (bias, f"Holdup error at {MAP_HOLDUP:g}, uncorrected (-)", -half_bias, half_bias, "RdBu_r"),
     ]
     fig, axes = plt.subplots(2, 2, figsize=(11, 6.5), layout="constrained")
@@ -117,13 +93,9 @@ def process_camera(cfg, camera: int, out_dir: Path) -> str:
         raise ValueError(f"Camera {camera}: no analysed pixel in the band columns")
 
     cam_dir = out_dir / f"camera {camera}"
-    maps = {}
+    print("  averaging the scatter of both beds...", flush=True)
+    maps = scatter.camera_maps(cfg, camera, dark, layout)
     for bed in BEDS:
-        print(f"  averaging the scatter of the {bed} bed...", flush=True)
-        folder = io.camera_folder(getattr(cfg.scatter, bed)[camera], camera)
-        maps[bed] = scatter.scatter_map(
-            folder, _frames(cfg, folder), dark, layout, cfg.block_size, cfg.first_valid_frame
-        )
         io.write_image(maps[bed].mean, cam_dir / f"scatter_{bed}.tif", cfg.raw_root)
 
     lines = [f"Camera {camera}: {int(region.sum())} analysed pixels in the band columns"]
@@ -171,7 +143,7 @@ def main() -> None:
     reports = verify_run(cfg)
     print(format_report(reports))
     print("\nScatter recordings:")
-    check_scatter_folders(cfg, reports["measurement"].settings)
+    print("\n".join(scatter.check_recordings(cfg, reports["measurement"].settings)))
 
     out_dir = cfg.output_root / cfg.empty.relative_to(cfg.raw_root) / "scatter"
     for camera in cfg.cameras:

@@ -9,9 +9,10 @@ import yaml
 from conftest import DARK_LEVEL, I0, MU_SOLID_L
 
 from xrayfb import dead_pixels as dp
-from xrayfb import scatter, settings
+from xrayfb import frame_holdup as fh
+from xrayfb import io, scatter, settings
 from xrayfb.config import load_config, read_run_yaml
-from xrayfb.holdup import two_point_holdup
+from xrayfb.holdup import make_references, two_point_holdup
 
 REPO = Path(__file__).resolve().parents[1]
 SCATTER_TEXT = (
@@ -166,19 +167,26 @@ def _config(tmp_path, section, cameras=(1, 3)):
     return path
 
 
-GOOD = {"empty": {1: "E_S23D1", 3: "E_S12D3"}, "packed": {1: "P_S23D1", 3: "P_S12D3"}}
+GOOD = {
+    "empty": {1: "E_S23D1", 3: "E_S12D3"},
+    "packed": {1: "P_S23D1", 3: "P_S12D3"},
+    "measurement_map": "packed",
+}
 
 
 def test_scatter_section_is_read_and_optional(tmp_path):
     cfg = load_config(_config(tmp_path, GOOD)).scatter
     assert cfg.empty[3] == tmp_path / "raw" / "E_S12D3" and cfg.packed[1].name == "P_S23D1"
     assert load_config(_config(tmp_path, None)).scatter is None
+    assert load_config(_config(tmp_path, GOOD)).scatter.measurement_map == "packed"
 
 
 @pytest.mark.parametrize(
     "section, error",
     [
         ({"empty": GOOD["empty"]}, ValueError),
+        ({"empty": GOOD["empty"], "packed": GOOD["packed"]}, ValueError),  # no measurement_map
+        ({**GOOD, "measurement_map": "full"}, ValueError),
         ({**GOOD, "dark": {}}, ValueError),
         ({**GOOD, "packed": {1: "P_S23D1"}}, ValueError),  # camera 3 missing
         ({**GOOD, "packed": {1: "P_S23D1", 3: "missing"}}, FileNotFoundError),
@@ -187,3 +195,78 @@ def test_scatter_section_is_read_and_optional(tmp_path):
 def test_invalid_scatter_section_is_refused(tmp_path, section, error):
     with pytest.raises(error):
         load_config(_config(tmp_path, section))
+
+
+# -------------------------------------------------------------------- correction
+
+
+def _beer_lambert(shape=(6, 40)):
+    """Primary intensities of both beds and additive scatter maps (counts)."""
+    rng = np.random.default_rng(3)
+    primary_empty = I0 * rng.uniform(0.9, 1.1, shape)
+    primary_packed = primary_empty * np.exp(-MU_SOLID_L * rng.uniform(0.6, 1.0, shape))
+    scatter_empty = rng.uniform(450.0, 550.0, shape)
+    scatter_packed = scatter_empty + rng.uniform(100.0, 140.0, shape)
+    return primary_empty, primary_packed, scatter_empty, scatter_packed
+
+
+def _holdup(frames, maps, measurement_map, refs_corrected=True):
+    """Per-frame holdup of ``frames`` (raw counts) with the scatter correction."""
+    pe, pp, se, sp = maps
+    shape = pe.shape
+    dark = np.full(shape, DARK_LEVEL, np.float32)
+    if refs_corrected:
+        empty, packed = pe, pp  # (primary + scatter) - own map
+    else:
+        empty, packed = pe + se, pp + sp
+    refs = make_references(empty, packed, 1e-3)
+    blocks = [fh_block(np.arange(1, len(frames) + 1), np.asarray(frames, np.float32) + DARK_LEVEL)]
+    scatter_map = {"empty": se, "packed": sp, None: None}[measurement_map]
+    bands = fh.HeightBands(0, shape[1], 1)
+    return fh.accumulate_frame_holdup(blocks, dark, refs, None, bands, 1.0, None, scatter_map)
+
+
+def fh_block(frames, data):
+    return io.FrameBlock(frames=frames, data=data)
+
+
+@pytest.mark.parametrize("holdup", [0.0, 0.2, 0.5, 0.8])
+def test_frames_with_packed_bed_scatter_give_the_true_holdup(holdup):
+    """A frame whose scatter equals the packed-bed map is recovered exactly."""
+    maps = _beer_lambert()
+    pe, pp, _, sp = maps
+    frame = pe**holdup * pp ** (1 - holdup) + sp
+    result = _holdup([frame, frame], maps, "packed")
+    np.testing.assert_allclose(result.mean, holdup, atol=1e-4)
+    if 0 < holdup:
+        uncorrected = _holdup([frame], maps, None, refs_corrected=False)
+        assert (uncorrected.mean < holdup).all()  # scatter lowers the holdup
+
+
+def test_empty_bed_corrected_with_the_packed_map_is_slightly_low():
+    """Decision 2026-12-30: empty reference - empty map, frames - packed map. An
+    empty-bed frame then reads below 1, by ln(1 - (Sp - Se) / Pe) / C."""
+    maps = _beer_lambert()
+    pe, pp, se, sp = maps
+    frame = pe + se
+    result = _holdup([frame], maps, "packed")
+    expected = 1 + np.log(1 - (sp - se) / pe) / np.log(pe / pp)
+    np.testing.assert_allclose(result.mean, expected, atol=1e-4)
+    assert (result.mean < 1).all()
+    np.testing.assert_allclose(_holdup([frame], maps, "empty").mean, 1.0, atol=1e-4)
+
+
+def test_scatter_is_subtracted_after_dark_and_dead_lines():
+    layout = _layout()
+    rows, cols = np.mgrid[: SHAPE[0], : SHAPE[1]]
+    signal = 5000.0 + rows + cols  # linear: interpolation exact
+    marker = np.random.default_rng(1).random(SHAPE)
+    dead = dp.correct_dead_lines(marker, layout) != marker
+    raw = np.where(dead, 0.3 * signal, signal) + DARK_LEVEL
+    scatter_map = np.full(SHAPE, 600.0)
+    block = io.FrameBlock(np.array([1]), raw[None].astype(np.float32))
+    out = fh.correct_block(block, np.full(SHAPE, DARK_LEVEL, np.float32), layout, scatter_map)
+    analysed = dp.analysis_mask(layout)
+    np.testing.assert_allclose(out[0][analysed], (signal - 600.0)[analysed], rtol=1e-5)
+    with pytest.raises(ValueError, match="Scatter shape"):
+        fh.correct_block(block, np.zeros(SHAPE, np.float32), None, np.zeros((5, 5)))
