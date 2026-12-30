@@ -9,9 +9,11 @@ Processing of each frame, in this order:
 
 1. dark subtraction (time-averaged dark of the same session);
 2. interpolation of the dead pixel lines (``xrayfb.dead_pixels``);
-3. intensities below ``intensity_floor`` raised to it, so that the logarithm
+3. subtraction of the time-averaged cross-scatter map, pixel by pixel, when the
+   YAML has a ``scatter`` section (``xrayfb.scatter``);
+4. intensities below ``intensity_floor`` raised to it, so that the logarithm
    is defined (the number of such pixels is counted and reported);
-4. two-point holdup against the empty and packed references
+5. two-point holdup against the empty and packed references
    (``xrayfb.holdup``), NaN outside the analysed pixels (excluded edges and
    pixels below the minimum contrast).
 
@@ -277,17 +279,32 @@ class FrameHoldupResult:
     n_floored: int
 
 
-def correct_block(block: FrameBlock, dark: np.ndarray, layout: dp.LineLayout | None) -> np.ndarray:
-    """Dark-subtracted (clipped at 0) and dead-line-corrected intensities of a block.
+def correct_block(
+    block: FrameBlock,
+    dark: np.ndarray,
+    layout: dp.LineLayout | None,
+    scatter: np.ndarray | None = None,
+) -> np.ndarray:
+    """Dark-subtracted (clipped at 0), dead-line-corrected and scatter-subtracted
+    intensities of a block.
 
+    ``scatter`` is a time-averaged map (dark already subtracted, dead lines
+    interpolated), subtracted pixel by pixel from every frame. Values may become
+    negative; ``intensity_floor`` handles them later and they are counted.
     ``block.data`` is a fresh array read from disk; it is modified in place.
     """
     if dark.shape != block.data.shape[-2:]:
         raise ValueError(f"Dark shape {dark.shape} does not match {block.data.shape[-2:]}")
+    if scatter is not None and scatter.shape != dark.shape:
+        raise ValueError(f"Scatter shape {scatter.shape} does not match {dark.shape}")
     data = block.data
     data -= dark
     np.maximum(data, 0.0, out=data)
-    return data if layout is None else dp.correct_dead_lines(data, layout)
+    if layout is not None:
+        data = dp.correct_dead_lines(data, layout)
+    if scatter is not None:
+        data -= scatter
+    return data
 
 
 def accumulate_frame_holdup(
@@ -298,6 +315,7 @@ def accumulate_frame_holdup(
     bands: HeightBands,
     intensity_floor: float,
     stack: FrameStackWriter | None = None,
+    scatter: np.ndarray | None = None,
 ) -> FrameHoldupResult:
     """Per-frame holdup of every block, reduced to maps and a height-band table.
 
@@ -310,6 +328,7 @@ def accumulate_frame_holdup(
         bands: Height bands of the table.
         intensity_floor: Lowest intensity (counts) passed to the logarithm.
         stack: Optional writer of the per-frame holdup.
+        scatter: Optional cross-scatter map subtracted from every frame.
     """
     if intensity_floor <= 0:
         raise ValueError("intensity_floor must be positive")
@@ -324,7 +343,7 @@ def accumulate_frame_holdup(
     intensity_moments = RunningMoments(shape)
     frames, band_rows, n_floored = [], [], 0
     for block in blocks:
-        intensity = correct_block(block, dark, layout)
+        intensity = correct_block(block, dark, layout, scatter)
         for image in intensity:
             intensity_moments.add(image)
         n_floored += int(np.count_nonzero((intensity < intensity_floor) & refs.valid))

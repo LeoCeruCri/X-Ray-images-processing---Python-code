@@ -7,9 +7,12 @@ detector and reference bed with only the two non-facing sources on (folders
 is the cross-scatter S of that detector, in counts, to be subtracted from the
 dark-corrected intensity. No scaling is needed: both sources are on together.
 
-This module computes the maps and estimates what they change; it does not
-correct anything yet. Scatter from the facing source itself (forward scatter) is
-not in these recordings and stays uncorrected.
+Correction (decision 2026-12-30): the time-averaged map is subtracted pixel by
+pixel from every frame, after the dark. The empty-bed reference gets the
+empty-bed map; the packed-bed reference and the fluidized frames get the
+packed-bed map (``measurement_map`` in the YAML; ``empty`` only for the
+empty-vs-empty validation run). Scatter from the facing source itself (forward
+scatter) is not in these recordings and stays uncorrected.
 
 Pixel-wise subtraction of the time-averaged scatter follows S. den Hartog (MEP
 thesis, TU Delft, 2025, section 5.1.2). The maps are not smoothed: scatter and
@@ -26,7 +29,15 @@ import numpy as np
 
 from xrayfb import dead_pixels as dp
 from xrayfb import io
-from xrayfb.settings import AcquisitionSettings
+from xrayfb.settings import (
+    AcquisitionSettings,
+    check_detector,
+    check_image_rows,
+    check_same_tubes,
+    read_settings,
+)
+
+BEDS = ("empty", "packed")
 
 
 @dataclass(frozen=True)
@@ -36,10 +47,19 @@ class ScatterConfig:
     Attributes:
         empty, packed: Camera number -> measurement folder in which only the two
             sources that do not face that camera were on.
+        measurement_map: Map subtracted from the measured frames: ``packed``
+            (fluidized runs) or ``empty`` (empty-vs-empty validation run).
     """
 
     empty: dict[int, Path]
     packed: dict[int, Path]
+    measurement_map: str = "packed"
+
+    def __post_init__(self) -> None:
+        if self.measurement_map not in BEDS:
+            raise ValueError(
+                f"scatter.measurement_map must be one of {list(BEDS)}, got {self.measurement_map!r}"
+            )
 
 
 def check_scatter_sources(name: str, settings: AcquisitionSettings, camera: int) -> None:
@@ -58,6 +78,36 @@ def check_scatter_sources(name: str, settings: AcquisitionSettings, camera: int)
         raise ValueError(f"{name}: camera {camera} was off")
 
 
+def reference_frames(cfg, folder: Path) -> list[int]:
+    """Frames of a reference or scatter recording (``reference_frames`` of the YAML)."""
+    available = io.list_frames(folder)
+    return io.select_frames(
+        available, cfg.reference_frames.resolve(max(available)), cfg.first_valid_frame
+    )
+
+
+def check_recordings(cfg, measurement_settings: AcquisitionSettings) -> list[str]:
+    """Settings checks of every scatter folder of ``cfg``, before any averaging.
+
+    Returns one line per folder (date, frames, name) for the log.
+    """
+    lines = []
+    for bed in BEDS:
+        for camera, folder in getattr(cfg.scatter, bed).items():
+            name = f"scatter.{bed}, camera {camera}"
+            acq = read_settings(folder)
+            check_detector(name, acq, cfg.acquisition)
+            check_same_tubes(name, acq, measurement_settings)
+            check_scatter_sources(name, acq, camera)
+            cam_folder = io.camera_folder(folder, camera)
+            frames = reference_frames(cfg, cam_folder)
+            check_image_rows(name, acq, io.read_frame(io.list_frames(cam_folder)[frames[0]]).shape)
+            lines.append(
+                f"  {name}: {acq.timestamp:%Y-%m-%d %H:%M:%S}, {len(frames)} frames, {folder.name}"
+            )
+    return lines
+
+
 @dataclass(frozen=True)
 class ScatterMap:
     """Cross-scatter of one camera and bed.
@@ -73,6 +123,18 @@ class ScatterMap:
     mean: np.ndarray
     drift: np.ndarray
     n_frames: int
+
+
+def camera_maps(cfg, camera: int, dark: np.ndarray, layout: dp.LineLayout) -> dict[str, ScatterMap]:
+    """Scatter maps of both beds for one camera, averaged over ``reference_frames``."""
+    maps = {}
+    for bed in BEDS:
+        folder = io.camera_folder(getattr(cfg.scatter, bed)[camera], camera)
+        maps[bed] = scatter_map(
+            folder, reference_frames(cfg, folder), dark, layout, cfg.block_size,
+            cfg.first_valid_frame,
+        )  # fmt: skip
+    return maps
 
 
 def scatter_map(

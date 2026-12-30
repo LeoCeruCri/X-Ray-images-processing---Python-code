@@ -17,7 +17,7 @@ comes in phase 2.
 | Dark subtraction | `xrayfb.corrections` | done |
 | Per-frame artefact indicators; valid part of runs with failures | `xrayfb.artifacts`, `scripts/artifact_indicators.py` | provisional thresholds, to calibrate on real runs |
 | Dead-pixel lines: map, position check on the empty bed, interpolation; top rows excluded | `xrayfb.dead_pixels` | provisional thresholds, to calibrate on the empty bed |
-| Cross-scatter: maps of the empty and packed bed and their estimated effect on the holdup | `xrayfb.scatter`, `scripts/scatter_maps.py` | maps done; not yet subtracted |
+| Cross-scatter: maps of the empty and packed bed, their estimated effect, and subtraction in the per-frame holdup | `xrayfb.scatter`, `scripts/scatter_maps.py`, `scripts/holdup_frames.py` | done (forward scatter not corrected) |
 | Two-point holdup (empty / packed bed) | `xrayfb.holdup` | done (uncorrected) |
 | Per-frame holdup: mean and std maps, holdup per height band over time, optional float16 stack | `xrayfb.frame_holdup`, `scripts/holdup_frames.py` | done (uncorrected); band width provisional |
 | Validation against runs of known holdup (empty vs empty, packed vs packed) | `xrayfb.validation`, `scripts/validate_holdup.py` | in progress |
@@ -55,7 +55,9 @@ VS Code picks up `.venv` and the tests automatically (`.vscode/settings.json`).
 
 Cross-scatter: with a `scatter` section in the YAML,
 `python scripts/scatter_maps.py configs/local/<run>.yaml` writes the maps of both
-beds and estimates how much they change the holdup. Nothing is subtracted yet.
+beds and estimates how much they change the holdup; `holdup_frames.py` then
+subtracts them (empty reference - empty map; packed reference and measured
+frames - packed map).
 
 Validation runs: a copy of the run YAML with `folders.measurement` set to the
 empty (or packed) folder, `frames` and `reference_frames` disjoint (e.g.
